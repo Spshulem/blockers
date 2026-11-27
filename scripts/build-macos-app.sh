@@ -18,9 +18,39 @@ bundle_id="local.blocker.$(printf '%s' "$profile" | tr '[:upper:]' '[:lower:]')"
 name=Blocker
 [[ "$profile" == Blocker ]] || name="Blocker ($profile)"
 app="$root/dist/Blocker-$profile.app"
+build=(--package-path "$package" --product BlockerApp -c release)
+bin_args=(--package-path "$package" -c release)
+sparkle=${BLOCKER_SPARKLE_DIR:-}
+sign=(-)
 
-swift build --package-path "$package" --product BlockerApp -c release
-bin=$(swift build --package-path "$package" --show-bin-path -c release)
+if [[ -n "$sparkle" ]]; then
+    [[ -d "$sparkle/Sparkle.framework" ]]
+    feed=${BLOCKER_UPDATE_FEED:?Set the Sparkle appcast URL}
+    public_key=${BLOCKER_UPDATE_PUBLIC_KEY:?Set the Sparkle public key}
+    version=${BLOCKER_VERSION:?Set the release version}
+    build_number=${BLOCKER_BUILD_NUMBER:?Set the numeric build version}
+    [[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+       "$build_number" =~ ^[1-9][0-9]*$ ]] || { printf 'Invalid update key or version.\n' >&2; exit 1; }
+    app=${BLOCKER_APP_OUTPUT:?Choose a staged app destination for updates}
+    scratch="$(dirname "$app")/swift-build"
+    bin_args+=(--scratch-path "$scratch")
+    build+=(--scratch-path "$scratch" -Xswiftc -F -Xswiftc "$sparkle"
+        -Xlinker -F -Xlinker "$sparkle" -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+    if [[ "${BLOCKER_UPDATE_TEST:-0}" == 1 ]]; then
+        [[ "$feed" =~ ^http://127\.0\.0\.1:[1-9][0-9]*/ ]] ||
+            { printf 'Update test builds require a loopback feed.\n' >&2; exit 1; }
+    else
+        [[ "$profile" == Blocker && "$feed" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/latest/download/appcast\.xml$ &&
+           "${BLOCKER_DEVELOPER_ID:-}" == "Developer ID Application: "* ]] ||
+            { printf 'Distribution builds require the release profile, a GitHub HTTPS feed, and Developer ID Application signing.\n' >&2; exit 1; }
+        sign=("$BLOCKER_DEVELOPER_ID" --options runtime --timestamp)
+    fi
+    bin_args+=(--arch arm64 --arch x86_64)
+    build+=(--arch arm64 --arch x86_64)
+fi
+
+swift build "${build[@]}"
+bin=$(swift build "${bin_args[@]}" --show-bin-path)
 mkdir -p "$app/Contents/MacOS"
 install -m 755 "$bin/BlockerApp" "$app/Contents/MacOS/BlockerApp"
 icon="$root/dist/Blocker.icns"
@@ -54,7 +84,35 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+if [[ -n "$sparkle" ]]; then
+    architectures=" $(xcrun lipo -archs "$app/Contents/MacOS/BlockerApp") "
+    [[ "$architectures" == *" arm64 "* && "$architectures" == *" x86_64 "* ]] ||
+        { printf 'The updater build must contain arm64 and x86_64.\n' >&2; exit 1; }
+    plist="$app/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+    plutil -replace CFBundleVersion -string "$build_number" "$plist"
+    plutil -insert SUFeedURL -string "$feed" "$plist"
+    plutil -insert SUPublicEDKey -string "$public_key" "$plist"
+    plutil -insert SUEnableAutomaticChecks -bool YES "$plist"
+    plutil -insert SUAutomaticallyUpdate -bool YES "$plist"
+    plutil -insert SURequireSignedFeed -bool YES "$plist"
+    plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$plist"
+
+    framework="$app/Contents/Frameworks/Sparkle.framework"
+    mkdir -p "$(dirname "$framework")"
+    ditto "$sparkle/Sparkle.framework" "$framework"
+    install -m 644 "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
+    nested="$framework/Versions/B"
+    for component in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+        if [[ -e "$nested/$component" ]]; then
+            codesign --force --sign "${sign[@]}" --preserve-metadata=entitlements "$nested/$component"
+        fi
+    done
+    codesign --force --sign "${sign[@]}" "$framework"
+fi
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --force --sign "${sign[@]}" "$app"
+codesign --verify --deep --strict "$app"
 printf '%s\n' "$app"

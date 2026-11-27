@@ -2,6 +2,8 @@
 
 Blocker is a standalone macOS menu-bar app for tracking what teammates are waiting on. It pairs a native SwiftUI/AppKit client with a dependency-free, loopback-only Node server. There are no accounts with outside services.
 
+Blocker is currently client/server. One reachable Mac can run the shared backend for an entire workspace, using the local tunnel below. GitHub can serve app downloads and updates separately; it does not run the workspace. See [distribution and app updates](docs/distribution.md) and [connection options](docs/architecture.md#who-needs-to-be-online).
+
 ## Install and launch on your Mac
 
 From the repo root on a Mac with Xcode 15 or later and Node.js 22 or later:

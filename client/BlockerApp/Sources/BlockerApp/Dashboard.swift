@@ -425,6 +425,7 @@ private struct WelcomeView: View {
 @MainActor
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updates = AppUpdates.shared
     @State private var forgetConfirmation = false
 
     var body: some View {
@@ -495,6 +496,20 @@ private struct SettingsView: View {
                      ? "Quiet hours are off."
                      : "Pauses hourly summaries in this Mac’s time zone. New blockers and pokes may still alert.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if updates.isAvailable {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeading("Updates", symbol: "arrow.down.circle")
+                    Toggle("Check automatically", isOn: Binding(
+                        get: { updates.checksAutomatically }, set: { updates.setAutomaticChecks($0) }
+                    ))
+                    Toggle("Install automatically", isOn: Binding(
+                        get: { updates.installsAutomatically }, set: { updates.setAutomaticInstalls($0) }
+                    ))
+                    .disabled(!updates.checksAutomatically)
+                    Button("Check for Updates…", action: updates.checkNow)
+                        .disabled(!updates.canCheck)
+                }
             }
             if let message = model.keychainMessage { PanelNotice(text: message, icon: "key") }
             HStack {

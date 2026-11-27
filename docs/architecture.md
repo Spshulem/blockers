@@ -2,6 +2,18 @@
 
 The backend is a single Node HTTP process, with no dependencies or network services. It owns identities, invites, authorizations, request transitions, reports, and limits. The interface is SwiftUI, hosted in an AppKit status item and popover. AppKit also hosts the optional floating reminder; appearing and updating leave keyboard focus alone. UserNotifications handles alerts, the background acknowledgement action, and opening the matching request. The app activates after an explicit click on the status item, notification, or reminder, or when reopened from Finder. The native app keeps polling in the background with the menu closed. Local actions apply their server-confirmed response immediately. Two-second snapshots bring in the other client’s changes, with backoff on errors. Reports refresh on opening Week or via Refresh.
 
+## Who needs to be online?
+
+| Situation | What happens today |
+| --- | --- |
+| Recipient’s Mac is asleep or Blocker is closed | The reachable backend can still accept and save the request. An open request appears when the recipient reconnects and can alert then. |
+| The backend Mac is asleep or unreachable | Clients cannot send, join, or sync. The current app does not queue a send for later delivery. Saved drafts can be sent once the connection is back. |
+| Both Macs and the shared backend are reachable | Changes show up in the other client on the next poll. Across Macs, a trusted user runs an SSH port forward to the backend so both clients keep using loopback. |
+
+For a small test with people who already have a trusted connection to the host, start with a Mac that stays awake, one persistent data file, and the tunnel in the README. This needs no new hosting bill. A larger beta needs an authenticated path that testers can reach without a shell account on the host. A private network or an always-on HTTPS service are reasonable next steps; the current client only accepts loopback HTTP, so direct remote HTTPS would need its own client and server work before use. Do not expose the local Node listener directly to the public Internet.
+
+Pure peer to peer can avoid a shared host if both Macs can directly reach each other and it is acceptable to wait for them both to come online. It would need a different design for discovery, device authentication, and sync. Reliable delivery while either Mac is down needs a third device or relay that can store the request. GitHub Releases are for app files and are unrelated to this decision.
+
 ## Authorization and data
 
 - Creating a workspace creates its owner and a 24-hour random pairing code. Owners can revoke or rotate it. The code creates a new member with a distinct display name; it cannot access an existing session or authorize API reads or mutations. The server holds only the hash of the code; the owner can copy it from the same app session or rotate it after restarting.

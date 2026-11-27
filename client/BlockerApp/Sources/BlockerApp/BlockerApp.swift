@@ -13,6 +13,7 @@ final class BlockerDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         statusPopover = StatusPopover(model: model)
         model.restoreSession()
+        _ = AppUpdates.shared
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
