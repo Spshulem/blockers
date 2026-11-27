@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Member: Decodable, Identifiable {
+public struct Member: Decodable, Equatable, Identifiable {
     public let id: UUID
     public let name: String
 }
@@ -38,7 +38,7 @@ public struct Blocker: Decodable, Equatable, Identifiable {
     }
 }
 
-public struct Snapshot: Decodable {
+public struct Snapshot: Decodable, Equatable {
     public let viewerId: UUID
     public let workspaceId: UUID
     public let workspaceName: String

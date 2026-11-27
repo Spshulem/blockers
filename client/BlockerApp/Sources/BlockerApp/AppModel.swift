@@ -32,7 +32,7 @@ final class AppModel: ObservableObject {
     @Published var quietStart: Int { didSet { defaults.set(quietStart, forKey: "quietStart") } }
     @Published var quietEnd: Int { didSet { defaults.set(quietEnd, forKey: "quietEnd") } }
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let pill = AttentionPill()
     private var syncTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
@@ -44,13 +44,13 @@ final class AppModel: ObservableObject {
         open: { [weak self] destination in self?.openFromNotification(destination) }
     )
 
-    private init() {
-        let defaults = UserDefaults.standard
+    init(defaults: UserDefaults = .standard, loadSession: () throws -> Credentials? = Credentials.load) {
+        self.defaults = defaults
         showPill = defaults.bool(forKey: "showPill")
         quietStart = defaults.object(forKey: "quietStart") as? Int ?? 18
         quietEnd = defaults.object(forKey: "quietEnd") as? Int ?? 8
         do {
-            credentials = try Credentials.load()
+            credentials = try loadSession()
         } catch {
             keychainMessage = "Blocker could not read its session from Keychain."
         }
@@ -65,6 +65,11 @@ final class AppModel: ObservableObject {
         alerts = defaults.data(forKey: ledgerKey)
             .flatMap { try? JSONDecoder().decode(AlertLedger.self, from: $0) } ?? AlertLedger()
         syncTask = Task { await synchronize(session, ledgerKey: ledgerKey) }
+    }
+
+    func stopSync() {
+        syncTask?.cancel()
+        syncTask = nil
     }
 
     func onboard(server: String, workspace: String, name: String, code: String, creating: Bool) async {
@@ -105,8 +110,7 @@ final class AppModel: ObservableObject {
             showFeedback(.error, "Blocker could not remove this session from Keychain.")
             return
         }
-        syncTask?.cancel()
-        syncTask = nil
+        stopSync()
         defaults.removeObject(forKey: "alerts.\(session.userId.uuidString)")
         alerts = AlertLedger()
         credentials = nil
@@ -270,17 +274,21 @@ final class AppModel: ObservableObject {
                     return
                 }
                 let incoming = result.incoming
-                let byID = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
-                for id in alerts.trackedIDs where byID[id] == nil { notifications.clear(id) }
-                for item in snapshot?.incoming ?? [] where item.acknowledgedAt == nil && byID[item.id]?.acknowledgedAt != nil {
-                    notifications.clear(item.id)
+                let changed = snapshot != result
+                let reconnected = connectionError != nil
+                if changed {
+                    let byID = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
+                    for id in alerts.trackedIDs where byID[id] == nil { notifications.clear(id) }
+                    for item in snapshot?.incoming ?? [] where item.acknowledgedAt == nil && byID[item.id]?.acknowledgedAt != nil {
+                        notifications.clear(item.id)
+                    }
+                    if incoming.isEmpty && (snapshot == nil || snapshot?.incoming.isEmpty == false) {
+                        notifications.clearHourly()
+                    }
+                    snapshot = result
                 }
-                if incoming.isEmpty && (snapshot == nil || snapshot?.incoming.isEmpty == false) {
-                    notifications.clearHourly()
-                }
-                snapshot = result
-                connectionError = nil
-                updatePill()
+                if reconnected { connectionError = nil }
+                if changed || reconnected { updatePill() }
                 if !requestingNotificationPermission {
                     await deliverAlerts(incoming, in: result, ledgerKey: ledgerKey)
                 }
@@ -293,8 +301,11 @@ final class AppModel: ObservableObject {
                     updatePill()
                     return
                 }
-                connectionError = "Sync paused. " + display(error)
-                updatePill()
+                let message = "Sync paused. " + display(error)
+                if connectionError != message {
+                    connectionError = message
+                    updatePill()
+                }
                 delay = min(60, max(delay * 2, (error as? APIError)?.retryAfter ?? 0))
             }
             do {

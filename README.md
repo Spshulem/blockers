@@ -2,9 +2,21 @@
 
 Blocker is a standalone macOS menu-bar app for tracking what teammates are waiting on. It pairs a native SwiftUI/AppKit client with a dependency-free, loopback-only Node server. There are no accounts with outside services.
 
+## Install and launch on your Mac
+
+From the repo root on a Mac with Xcode 15 or later and Node.js 22 or later:
+
+```sh
+./scripts/install-macos-app.sh
+```
+
+The installer builds and signs `~/Applications/Blocker.app`, starts the local backend for your macOS user, and launches Blocker. Click the chain icon in the menu bar, reopen the app from Finder, or run `open "$HOME/Applications/Blocker.app"`. Choose **Create workspace** to start, or **Join workspace** if you already have an invite. There is no demo workspace in the installed app.
+
+The backend uses only `127.0.0.1:4317`. It runs while you’re signed in to macOS and stores the workspace at `~/Library/Application Support/Blocker/data.json`. The app itself opens on demand; leave it running to get notifications. If your shell selects an older Node, set `BLOCKER_NODE` to the absolute path of Node 22 or later when running the installer. To update, quit Blocker from its menu, then rerun the command. Updates retain the workspace data and the login in Keychain.
+
 ## Run the two-user demo
 
-You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Use Xcode 26 and macOS 26 for Liquid Glass; on older macOS versions the menu uses standard SwiftUI controls and materials. Run these commands at the repo root on the Mac.
+You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Use Xcode 26 and macOS 26 or later for Liquid Glass; on older macOS versions the menu uses standard SwiftUI controls and materials. Run these commands at the repo root on the Mac. If you’ve installed Blocker and want to demo with its data, skip Terminal 1 and use the existing backend. To keep demo data separate on that Mac, set `BLOCKER_PORT=4318` in Terminal 1 and set each test profile’s **Server connection** to `http://localhost:4318` during onboarding.
 
 **Terminal 1 — shared backend:**
 
@@ -56,8 +68,8 @@ npm test
 npm run verify:swift
 ```
 
-The Node tests open a real local server and drive multiple independent identities. The Swift check starts a disposable server, runs the same API client code used by the macOS app under two identities, and checks reminder batching and quiet hours with a fixed clock. Swift is required for the second command; the core checks run on Linux or macOS.
+The Node tests open a real local server and drive multiple independent identities. The Swift check starts a disposable server, runs the same API client code used by the macOS app under two identities, and checks reminder batching and quiet hours with a fixed clock. On macOS it also runs two native app models against that server to verify live synchronization and that idle polls don’t republish unchanged data. Swift is required for the second command; the core checks run on Linux or macOS.
 
-The signed native build and a background launch smoke test were checked on macOS 27.3 with Xcode 27.2. The SwiftUI views were rendered and inspected on that Mac with sample requests. Real Notification Center clicks, live desktop transparency, keyboard and VoiceOver behavior, and a two-Mac run remain manual checks. Notifications and reminders require the app to be running; reconnecting catches up to current open requests, rather than replaying every event missed while offline. The optional source accepts HTTP(S) links, including Slack, webmail, and tickets. Sending messages through Slack or email is deferred.
+On macOS 27.3 with Xcode 27.2, the signed install passed, the backend responded on loopback, and reopening Blocker made its live popover appear. The SwiftUI views were also rendered and inspected with sample requests. Real Notification Center clicks, live desktop transparency, keyboard and VoiceOver behavior, and a two-Mac run remain manual checks. Notifications and reminders require the app to be running; reconnecting catches up to current open requests, rather than replaying every event missed while offline. The optional source accepts HTTP(S) links, including Slack, webmail, and tickets. Sending messages through Slack or email is deferred.
 
 See the [UX review and Mac QA checklist](docs/ux-review.md) for the interaction changes and their verification limits. See [architecture](docs/architecture.md) for the security model and local storage limits.

@@ -15,6 +15,8 @@ This review traces the original SwiftUI menu at `cd6fb96` and the interaction ch
 
 The menu uses an AppKit status item and popover, SF Symbols, system typography, and native segmented navigation. On macOS 26, the primary action and Settings share a native glass container; the floating pill uses a separate glass surface. Xcode 26 is needed for these treatments. The quick send and search fields have visible focus outlines. The roster search row distinguishes pointer hover from keyboard selection. Content stays visually flat, with dividers and plain text. The pill uses an opaque surface with Reduce Transparency, and takes no keyboard or mouse focus by design. Status text accompanies symbols; full timestamps are available in hover help and accessibility labels.
 
+The installed app uses a custom chain icon in Finder and retains the monochrome system symbol in the menu bar. The menu bar shows counts only for nonempty queues; its accessibility label includes both totals. Reopening the app from Finder opens the popover, which helps when the status item is out of view. The app leaves the current view alone when background sync returns unchanged data, so idle polls no longer trigger a SwiftUI update.
+
 ## Findings from the native captures
 
 | Step | What the capture showed | Change or remaining check |
@@ -26,7 +28,7 @@ The menu uses an AppKit status item and popover, SF Symbols, system typography, 
 | 5. Week | Working time and acknowledgement time are visually separate; dark source links were too subdued. | Links now use an appearance-aware accent. The data shown is from the seeded local backend. |
 | 6. Settings and alert detail | Full-height panels left a lot of space below one or two actions. | Settings is 355 pt and the blocker detail is 300 pt, with scrolling available for longer text. |
 
-To finish interactive QA, follow the two-client demo in the README:
+On macOS 27.3, the installed app reopened to a live WindowServer popover. An automated test using two native app models and a disposable server verified send, live acknowledgement time, resolve, and the report’s source request. This did not exercise the app through Notification Center. To finish interactive QA, follow the two-client demo in the README:
 
 1. Owner’s first session on Team and recipient’s Join form. Check focus order and that permission handling allows the workspace to open.
 2. Quick send with one teammate: verify Return only sends from the field, **To [name]** stays visible, and the link button carries the existing draft into the full composer. Add a third profile for multi-person search: test case and accent differences, ambiguous prefixes, arrow keys on macOS 14+, and the direct Team action. Verify **⌘N**, **⌘Return**, Escape, draft retention across menu close, and optional source focus.

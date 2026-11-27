@@ -14,6 +14,11 @@ final class BlockerDelegate: NSObject, NSApplicationDelegate {
         statusPopover = StatusPopover(model: model)
         model.start()
     }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        statusPopover?.show()
+        return false
+    }
 }
 
 @main

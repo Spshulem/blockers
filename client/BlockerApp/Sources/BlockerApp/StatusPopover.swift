@@ -49,7 +49,7 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         }
     }
 
-    private func show() {
+    func show() {
         guard let button = statusItem.button else { return }
         if #available(macOS 14, *) {
             NSApp.activate()
@@ -75,7 +75,9 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         let incoming = snapshot?.incoming.count ?? 0
         let outgoing = snapshot?.outgoing.count ?? 0
-        button.title = incoming > 0 || outgoing > 0 ? "↓\(incoming) ↑\(outgoing)" : ""
+        let title = [incoming > 0 ? "↓\(incoming)" : nil, outgoing > 0 ? "↑\(outgoing)" : nil]
+            .compactMap { $0 }.joined(separator: " ")
+        if button.title != title { button.title = title }
         let status = snapshot == nil ? "Blocker" : "Blocker: \(incoming) for you, \(outgoing) waiting on others"
         let description = offline ? status + " · Offline" : status
         button.setAccessibilityLabel(description)
