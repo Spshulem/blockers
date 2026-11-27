@@ -2,7 +2,12 @@ import AppKit
 import SwiftUI
 
 enum PanelStyle {
-    static let accent = Color.indigo
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0.70, green: 0.72, blue: 1, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.30, green: 0.28, blue: 0.73, alpha: 1)
+    })
     static let inset: CGFloat = 16
     static let radius: CGFloat = 10
 }
@@ -43,7 +48,8 @@ extension View {
     func blockerToolbarAction() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            self.buttonStyle(.glass)
+            self.buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
         } else {
             self.buttonStyle(.bordered)
         }
@@ -153,6 +159,7 @@ struct SourceLink: View {
     var body: some View {
         Link(destination: link) {
             Label(link.host ?? "Source", systemImage: "arrow.up.right")
+                .foregroundStyle(PanelStyle.accent)
                 .lineLimit(1)
         }
         .font(.caption)

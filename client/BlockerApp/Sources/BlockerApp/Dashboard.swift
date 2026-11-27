@@ -30,6 +30,7 @@ final class DashboardPresentation: ObservableObject {
     @Published var showsSettings = false
     @Published var isComposing = false
     @Published var draft = BlockerDraft()
+    @Published private(set) var notification: NotificationDestination?
     var opensSource = false
 
     func compose(state: Snapshot, recipient: UUID? = nil, opensSource: Bool = false) {
@@ -40,15 +41,26 @@ final class DashboardPresentation: ObservableObject {
         } else if teammates.count == 1 {
             draft.recipient = teammates.first?.id
         }
+        notification = nil
         self.opensSource = opensSource
         showsSettings = false
         isComposing = true
     }
 
+    func showNotification(_ destination: NotificationDestination) {
+        page = .inbox
+        showsSettings = false
+        isComposing = false
+        notification = destination.blockerID == nil ? nil : destination
+    }
+
+    func closeNotification() { notification = nil }
+
     func reset() {
         page = .inbox
         showsSettings = false
         isComposing = false
+        closeNotification()
         draft = BlockerDraft()
         opensSource = false
     }
@@ -58,8 +70,31 @@ final class DashboardPresentation: ObservableObject {
 struct Dashboard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var presentation: DashboardPresentation
+    var resize: (NSSize) -> Void = { _ in }
 
     private var hasSession: Bool { model.credentials != nil }
+    private var isHome: Bool {
+        !presentation.isComposing && !presentation.showsSettings && presentation.notification == nil
+    }
+
+    var panelSize: NSSize {
+        let height: CGFloat
+        if !hasSession {
+            height = 330
+        } else if presentation.notification != nil {
+            height = 300
+        } else if presentation.showsSettings {
+            height = 355
+        } else if presentation.isComposing {
+            height = presentation.draft.recipient == nil ? 350 : 418
+        } else if presentation.page == .inbox, let snapshot = model.snapshot,
+                  snapshot.incoming.isEmpty && snapshot.outgoing.isEmpty {
+            height = snapshot.recentResolved.isEmpty ? 252 : 300
+        } else {
+            height = 485
+        }
+        return NSSize(width: 424, height: height)
+    }
     private var canCompose: Bool {
         (model.snapshot?.members.count ?? 0) > 1 && model.connectionError == nil
     }
@@ -70,7 +105,7 @@ struct Dashboard: View {
                 .padding(.horizontal, PanelStyle.inset)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
-            if hasSession && !presentation.isComposing && !presentation.showsSettings {
+            if hasSession && isHome {
                 navigation
                     .padding(.horizontal, PanelStyle.inset)
                     .padding(.bottom, 10)
@@ -96,8 +131,10 @@ struct Dashboard: View {
                 Spacer(minLength: 8).frame(height: 8)
             }
         }
-        .frame(width: 424, height: hasSession ? 485 : 385)
+        .frame(width: panelSize.width, height: panelSize.height)
         .controlSize(.regular)
+        .onAppear { resize(panelSize) }
+        .onChange(of: panelSize, perform: resize)
         .onChange(of: model.credentials) { identity in
             if identity == nil { presentation.reset() }
         }
@@ -105,7 +142,7 @@ struct Dashboard: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            if presentation.isComposing || presentation.showsSettings {
+            if !isHome {
                 Button(action: back) {
                     Image(systemName: "chevron.left")
                         .font(.callout.weight(.semibold))
@@ -128,7 +165,7 @@ struct Dashboard: View {
                 }
             }
             Spacer(minLength: 6)
-            if hasSession && !presentation.isComposing && !presentation.showsSettings {
+            if hasSession && isHome {
                 GlassToolbar {
                     HStack(spacing: 6) {
                         if let state = model.snapshot, state.isOwner, state.members.count == 1 {
@@ -155,7 +192,11 @@ struct Dashboard: View {
                             model.clearFeedback()
                             presentation.showsSettings = true
                         } label: {
-                            Image(systemName: "gearshape").frame(width: 16, height: 23)
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color(nsColor: .labelColor))
+                                .frame(width: 30, height: 26)
+                                .contentShape(Rectangle())
                         }
                         .blockerToolbarAction()
                         .accessibilityLabel("Settings")
@@ -173,6 +214,7 @@ struct Dashboard: View {
     private var title: String {
         if presentation.isComposing { return "New blocker" }
         if presentation.showsSettings { return "Settings" }
+        if presentation.notification != nil { return "Blocker details" }
         return model.snapshot?.workspaceName ?? "Blocker"
     }
 
@@ -190,7 +232,17 @@ struct Dashboard: View {
         if presentation.showsSettings {
             SettingsView(model: model)
         } else if let state = model.snapshot {
-            if presentation.isComposing {
+            if let destination = presentation.notification {
+                if let item = destination.blocker(in: state) {
+                    NotificationBlockerView(model: model, item: item, requester: state.name(item.requesterId))
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        EmptyQueue(icon: "tray", title: "Blocker unavailable",
+                                   detail: "It may have been resolved and moved out of your recent history.")
+                        Button("Back to inbox", action: back).buttonStyle(.link)
+                    }
+                }
+            } else if presentation.isComposing {
                 ComposerView(model: model, state: state, draft: $presentation.draft,
                              opensSource: presentation.opensSource, sent: finishSending)
             } else {
@@ -217,7 +269,7 @@ struct Dashboard: View {
 
     @ViewBuilder
     private var quickCapture: some View {
-        if presentation.page == .inbox, !presentation.isComposing, !presentation.showsSettings,
+        if presentation.page == .inbox, isHome,
            let state = model.snapshot, state.members.count == 2,
            let teammate = state.members.first(where: { $0.id != state.viewerId }),
            presentation.draft.fitsQuickSend(to: teammate.id) {
@@ -246,6 +298,7 @@ struct Dashboard: View {
         model.clearFeedback()
         presentation.isComposing = false
         presentation.showsSettings = false
+        presentation.closeNotification()
     }
 }
 

@@ -203,7 +203,7 @@ struct RequestRow<Actions: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             HStack(spacing: 9) {
-                status
+                RequestStatus(item: item)
                 if let url = item.sourceURL { SourceLink(link: url) }
                 Spacer(minLength: 0)
                 actions().controlSize(.small).layoutPriority(1)
@@ -213,7 +213,12 @@ struct RequestRow<Actions: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var status: some View {
+}
+
+struct RequestStatus: View {
+    let item: Blocker
+
+    var body: some View {
         let label = if item.resolvedAt != nil { "Resolved" }
             else if item.acknowledgedAt != nil { "Acknowledged" }
             else { "Unacknowledged" }

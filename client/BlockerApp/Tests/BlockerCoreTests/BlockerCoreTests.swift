@@ -62,6 +62,23 @@ final class BlockerCoreTests: XCTestCase {
         let incoming = try await b.snapshot()
         XCTAssertEqual(incoming.open.first?.id, item.id)
         XCTAssertEqual(incoming.open.first?.url, link)
+        let destination = NotificationDestination(
+            workspaceID: bob.workspaceId, recipientID: bob.userId, blockerID: item.id
+        )
+        XCTAssertEqual(NotificationDestination(userInfo: destination.userInfo), destination)
+        XCTAssertEqual(destination.blocker(in: incoming)?.id, item.id)
+        let otherMember = try API(base: base, token: nora.token)
+        let otherSnapshot = try await otherMember.snapshot()
+        XCTAssertTrue(otherSnapshot.open.contains { $0.id == item.id })
+        XCTAssertNil(destination.blocker(in: otherSnapshot))
+        let wrongWorkspace = NotificationDestination(workspaceID: UUID(), recipientID: bob.userId, blockerID: item.id)
+        XCTAssertNil(wrongWorkspace.blocker(in: incoming))
+        let summary = NotificationDestination(workspaceID: bob.workspaceId, recipientID: bob.userId)
+        XCTAssertEqual(NotificationDestination(userInfo: summary.userInfo), summary)
+        XCTAssertNil(summary.blocker(in: incoming))
+        var malformed: [String: Any] = destination.userInfo
+        malformed["id"] = "not-a-uuid"
+        XCTAssertNil(NotificationDestination(userInfo: malformed))
         var alerts = AlertLedger()
         func consume(_ state: Snapshot) -> [Alert] {
             alerts.consume(state.incoming, now: Date(), workZone: .gmt, quietZone: .gmt,
@@ -89,6 +106,7 @@ final class BlockerCoreTests: XCTestCase {
         let resolved = try await b.snapshot()
         XCTAssertEqual(resolved.open.count, 0)
         XCTAssertEqual(resolved.recentResolved.first?.id, item.id)
+        XCTAssertNotNil(destination.blocker(in: resolved)?.resolvedAt)
         let report = try await a.report()
         XCTAssertEqual(report.sources.first?.blocker.id, item.id)
         XCTAssertEqual(report.totals.sentAckCount, 1)

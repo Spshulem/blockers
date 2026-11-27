@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var feedback: Feedback?
     @Published private(set) var notificationMessage: String?
+    @Published private(set) var openedNotification: NotificationDestination?
     @Published private(set) var keychainMessage: String?
     @Published var showPill: Bool {
         didSet {
@@ -38,9 +39,10 @@ final class AppModel: ObservableObject {
     private var snapshotVersion = 0
     @Published private(set) var requestingNotificationPermission = false
     private var alerts = AlertLedger()
-    private lazy var notifications = Notifications { [weak self] id, workspace in
-        await self?.acknowledgeFromNotification(id, workspace: workspace)
-    }
+    private lazy var notifications = Notifications(
+        acknowledge: { [weak self] destination in await self?.acknowledgeFromNotification(destination) },
+        open: { [weak self] destination in self?.openFromNotification(destination) }
+    )
 
     private init() {
         let defaults = UserDefaults.standard
@@ -109,6 +111,7 @@ final class AppModel: ObservableObject {
         alerts = AlertLedger()
         credentials = nil
         snapshot = nil
+        openedNotification = nil
         report = nil
         reportLoading = false
         inviteCode = nil
@@ -206,8 +209,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func acknowledgeFromNotification(_ id: UUID, workspace: UUID) async {
-        guard let session = credentials, session.workspaceId == workspace else { return }
+    private func openFromNotification(_ destination: NotificationDestination) {
+        guard let session = credentials,
+              destination.belongsTo(workspaceID: session.workspaceId, userID: session.userId) else { return }
+        clearFeedback()
+        openedNotification = destination
+    }
+
+    private func acknowledgeFromNotification(_ destination: NotificationDestination) async {
+        guard let session = credentials, let id = destination.blockerID,
+              destination.belongsTo(workspaceID: session.workspaceId, userID: session.userId) else { return }
         do {
             let item = try await session.api.act(.acknowledge, on: id)
             if credentials == session {

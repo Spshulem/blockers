@@ -3,36 +3,28 @@ import SwiftUI
 
 @MainActor
 final class BlockerDelegate: NSObject, NSApplicationDelegate {
+    private var statusPopover: StatusPopover?
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppModel.shared.installNotificationActions()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AppModel.shared.start()
+        let model = AppModel.shared
+        statusPopover = StatusPopover(model: model)
+        model.start()
     }
 }
 
 @main
-@MainActor
-struct BlockerApp: App {
-    @NSApplicationDelegateAdaptor(BlockerDelegate.self) private var delegate
-    @StateObject private var model = AppModel.shared
-    @StateObject private var presentation = DashboardPresentation()
-
-    var body: some Scene {
-        MenuBarExtra {
-            Dashboard(model: model, presentation: presentation)
-        } label: {
-            if let state = model.snapshot {
-                Label("↓\(state.incoming.count) ↑\(state.outgoing.count)", systemImage: "link")
-                    .labelStyle(.titleAndIcon)
-                    .accessibilityLabel("Blocker: \(state.incoming.count) for you, \(state.outgoing.count) waiting on others")
-            } else {
-                Label("Blocker", systemImage: "link")
-                    .labelStyle(.iconOnly)
-                    .accessibilityLabel("Blocker")
-            }
-        }
-        .menuBarExtraStyle(.window)
+enum BlockerApp {
+    @MainActor
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = BlockerDelegate()
+        application.setActivationPolicy(.accessory)
+        application.delegate = delegate
+        application.run()
+        withExtendedLifetime(delegate) {}
     }
 }

@@ -4,12 +4,15 @@ import UserNotifications
 
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private let center: UNUserNotificationCenter?
-    private let acknowledge: @MainActor (UUID, UUID) async -> Void
+    private let acknowledge: @MainActor (NotificationDestination) async -> Void
+    private let open: @MainActor (NotificationDestination) -> Void
     private static let category = "blocker.request"
     private static let action = "blocker.acknowledge"
 
-    init(acknowledge: @escaping @MainActor (UUID, UUID) async -> Void) {
+    init(acknowledge: @escaping @MainActor (NotificationDestination) async -> Void,
+         open: @escaping @MainActor (NotificationDestination) -> Void) {
         self.acknowledge = acknowledge
+        self.open = open
         center = Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
         super.init()
     }
@@ -55,14 +58,15 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                     let name = snapshot.name(item.requesterId)
                     content.title = poke ? "Reminder from \(name)" : "New blocker from \(name)"
                     content.body = item.description
-                    if item.acknowledgedAt == nil {
-                        content.categoryIdentifier = Self.category
-                        content.userInfo = ["id": item.id.uuidString, "workspace": snapshot.workspaceId.uuidString]
-                    }
+                    content.userInfo = NotificationDestination(
+                        workspaceID: snapshot.workspaceId, recipientID: snapshot.viewerId, blockerID: item.id
+                    ).userInfo
+                    if item.acknowledgedAt == nil { content.categoryIdentifier = Self.category }
                 case .hourly(let count):
                     id = "hourly"
                     content.title = "Blockers waiting on you"
-                    content.body = "\(count) open \(count == 1 ? "request" : "requests"). See the Blocker menu."
+                    content.body = "\(count) open \(count == 1 ? "request" : "requests"). Open your inbox to review."
+                    content.userInfo = NotificationDestination(workspaceID: snapshot.workspaceId, recipientID: snapshot.viewerId).userInfo
                 }
                 try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
             }
@@ -99,16 +103,18 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
-        guard response.actionIdentifier == Self.action,
-              let id = (info["id"] as? String).flatMap(UUID.init(uuidString:)),
-              let workspace = (info["workspace"] as? String).flatMap(UUID.init(uuidString:))
-        else {
+        let action = response.actionIdentifier
+        guard let destination = NotificationDestination(userInfo: response.notification.request.content.userInfo),
+              action == UNNotificationDefaultActionIdentifier || action == Self.action else {
             completionHandler()
             return
         }
         Task { @MainActor in
-            await acknowledge(id, workspace)
+            if action == Self.action {
+                await acknowledge(destination)
+            } else {
+                open(destination)
+            }
             completionHandler()
         }
     }
