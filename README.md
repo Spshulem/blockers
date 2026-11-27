@@ -4,7 +4,7 @@ Blocker is a standalone macOS menu-bar app for tracking what teammates are waiti
 
 ## Run the two-user demo
 
-You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Run these commands at the repo root on the Mac.
+You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Use Xcode 26 and macOS 26 for Liquid Glass; on older macOS versions the menu uses standard SwiftUI controls and materials. Run these commands at the repo root on the Mac.
 
 **Terminal 1 — shared backend:**
 
@@ -25,13 +25,13 @@ open -n "$PWD/dist/Blocker-Bob.app"
 
 The build script makes locally signed app bundles. Use the bundles for notification testing. Each has its own bundle ID, Keychain entry, settings, and menu-bar icon. To tell them apart during setup, launch only Alice first, then launch Bob after creating the workspace. Both use `http://localhost:4317`.
 
-1. In Alice, choose **Create workspace**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. Settings opens with the pairing code. Copy it.
-2. In Bob, choose **Join workspace**, use display name **Bob**, paste the code, and allow notifications. Alice’s **Requests** tab will now let her choose Bob.
-3. In Alice, click **New blocker**, choose Bob, enter `Need sign-off on the release notes`, and optionally add `https://example.com/tickets/42`. Send it. Both instances update within about two seconds while connected. Bob’s incoming count and Alice’s outgoing count increase. Open **Team** to see Alice → Bob and the reason.
-4. In Bob’s **Settings**, enable the floating attention pill. Check that it stays visible while you type in another app. In Alice, click **Poke** to send Bob an extra alert. Alice can poke again after 15 minutes.
-5. Expand Bob’s macOS notification in Notification Center and choose **Acknowledge**. If macOS hides notification actions, use **Acknowledge** in Bob’s **Requests**. Alice sees the timestamp appear without refreshing.
+1. In Alice, choose **Create workspace**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. **Team** opens with the invite code. Click **Copy code**.
+2. In Bob, choose **Join workspace**, use display name **Bob**, paste the code, and allow notifications. Bob appears in Alice’s **Team** tab.
+3. In Alice, click **New blocker** (or press **⌘N** with the menu open). Bob is preselected when he’s the only teammate. Enter `Need sign-off on the release notes`, and optionally use **Add source link** for `https://example.com/tickets/42`. Click **Send blocker** or press **⌘Return**. Both instances update within about two seconds while connected. Bob’s incoming count and Alice’s outgoing count increase. Open **Team** to see Alice → Bob and the reason.
+4. In Bob’s gear menu (**Settings**), enable the floating attention pill. Check that it stays visible while you type in another app. In Alice, click **Poke** to send Bob an extra alert. Alice can poke again after 15 minutes.
+5. Expand Bob’s macOS notification in Notification Center and choose **Acknowledge**. If macOS hides notification actions, use **Acknowledge** in Bob’s **Inbox**. Alice sees the timestamp appear without refreshing.
 6. Click **Resolve** in Alice. Both counts fall, the team row disappears, and Bob’s pill hides. **Recently resolved** shows the closed request. In either instance open **Week** and refresh to see acknowledgement time, working time, and the source request. Outside workspace work hours, the waiting contribution can be zero.
-7. In Alice’s **Settings**, revoke the pairing code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.
+7. In Alice’s **Team** tab, open the **…** menu under **Invite teammates** and revoke the invite code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.
 
 For two physical Macs, run one bundle on each Mac. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
 
@@ -60,4 +60,4 @@ The Node tests open a real local server and drive multiple independent identitie
 
 The native app target, bundled launch, menu-bar layout, focus behavior, notification permission and notification action still need an actual Mac. Neither a two-Mac run nor native notification delivery was verified here. Notifications and reminders require the app to be running; reconnecting catches up to current open requests, rather than replaying every event missed while offline. The optional source accepts HTTP(S) links, including Slack, webmail, and tickets. Sending messages through Slack or email is deferred.
 
-See [architecture](docs/architecture.md) for the security model and local storage limits.
+See the [UX review and Mac QA checklist](docs/ux-review.md) for the interaction changes and their verification limits. See [architecture](docs/architecture.md) for the security model and local storage limits.

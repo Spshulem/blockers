@@ -13,7 +13,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var reportLoading = false
     @Published private(set) var connectionError: String?
-    @Published private(set) var actionMessage: String?
+    struct Feedback: Equatable {
+        enum Kind { case success, error }
+        let kind: Kind
+        let text: String
+    }
+
+    @Published private(set) var feedback: Feedback?
     @Published private(set) var notificationMessage: String?
     @Published private(set) var keychainMessage: String?
     @Published var showPill: Bool {
@@ -28,6 +34,9 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let pill = AttentionPill()
     private var syncTask: Task<Void, Never>?
+    private var feedbackTask: Task<Void, Never>?
+    private var snapshotVersion = 0
+    @Published private(set) var requestingNotificationPermission = false
     private var alerts = AlertLedger()
     private lazy var notifications = Notifications { [weak self] id, workspace in
         await self?.acknowledgeFromNotification(id, workspace: workspace)
@@ -59,7 +68,7 @@ final class AppModel: ObservableObject {
     func onboard(server: String, workspace: String, name: String, code: String, creating: Bool) async {
         guard !busy, credentials == nil else { return }
         busy = true
-        actionMessage = nil
+        clearFeedback()
         defer { busy = false }
         do {
             let api = try API(base: server)
@@ -78,10 +87,11 @@ final class AppModel: ObservableObject {
             }
             credentials = session
             inviteCode = result.inviteCode
-            await enableNotifications()
+            requestingNotificationPermission = true
             start()
+            Task { await finishNotificationPermissionRequest() }
         } catch {
-            actionMessage = display(error)
+            showFeedback(.error, display(error))
         }
     }
 
@@ -90,7 +100,7 @@ final class AppModel: ObservableObject {
         do {
             try Credentials.forget()
         } catch {
-            actionMessage = "Blocker could not remove this session from Keychain."
+            showFeedback(.error, "Blocker could not remove this session from Keychain.")
             return
         }
         syncTask?.cancel()
@@ -103,17 +113,27 @@ final class AppModel: ObservableObject {
         reportLoading = false
         inviteCode = nil
         connectionError = nil
-        actionMessage = nil
+        clearFeedback()
         keychainMessage = nil
         notifications.clearAll()
         updatePill()
     }
 
-    func enableNotifications() async { notificationMessage = await notifications.requestPermission() }
+    func enableNotifications() async {
+        guard !requestingNotificationPermission else { return }
+        requestingNotificationPermission = true
+        await finishNotificationPermissionRequest()
+    }
+
+    private func finishNotificationPermissionRequest() async {
+        notificationMessage = await notifications.requestPermission()
+        requestingNotificationPermission = false
+    }
 
     func send(to recipient: UUID, description: String, url: String) async -> Bool {
         await perform(success: "Blocker sent.") { api in
-            _ = try await api.send(to: recipient, description: description, url: url.trimmingCharacters(in: .whitespacesAndNewlines))
+            let item = try await api.send(to: recipient, description: description, url: url.trimmingCharacters(in: .whitespacesAndNewlines))
+            apply(item)
         }
     }
 
@@ -121,20 +141,41 @@ final class AppModel: ObservableObject {
         let messages: [BlockerAction: String] = [
             .acknowledge: "Acknowledged.", .resolve: "Resolved.", .poke: "Poke sent."
         ]
-        let ok = await perform(success: messages[action] ?? "") { api in try await api.act(action, on: id) }
+        let ok = await perform(success: messages[action] ?? "") { api in
+            let item = try await api.act(action, on: id)
+            apply(item)
+        }
         if ok && action == .acknowledge { notifications.clear(id) }
     }
 
-    func rotateInvite() async {
-        _ = await perform(success: "New pairing code created.") { api in
-            inviteCode = try await api.rotateInvite().code
+    func copyInvite() {
+        guard let code = inviteCode, let expiry = snapshot?.inviteExpiresAt, expiry > Date() else { return }
+        if copyToPasteboard(code) { showFeedback(.success, "Invite code copied.") }
+    }
+
+    func rotateAndCopyInvite() async {
+        let ok = await perform(success: "New invite code created.") { api in
+            let invite = try await api.rotateInvite()
+            snapshotVersion += 1
+            inviteCode = invite.code
+            snapshot?.updateInvite(expiry: invite.expiresAt)
         }
+        if ok { copyInvite() }
+    }
+
+    private func copyToPasteboard(_ code: String) -> Bool {
+        NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(code, forType: .string) { return true }
+        showFeedback(.error, "Couldn’t copy the code. Select the code to copy it.")
+        return false
     }
 
     func revokeInvite() async {
         _ = await perform(success: "Pairing code revoked.") { api in
             try await api.revokeInvite()
+            snapshotVersion += 1
             inviteCode = nil
+            snapshot?.updateInvite(expiry: nil)
         }
     }
 
@@ -145,7 +186,7 @@ final class AppModel: ObservableObject {
             let result = try await session.api.report()
             if credentials == session { report = result }
         } catch {
-            if credentials == session && !Task.isCancelled { actionMessage = display(error) }
+            if credentials == session && !Task.isCancelled { showFeedback(.error, display(error)) }
         }
         if credentials == session { reportLoading = false }
     }
@@ -153,14 +194,14 @@ final class AppModel: ObservableObject {
     private func perform(success: String, request: (API) async throws -> Void) async -> Bool {
         guard let session = credentials, !busy else { return false }
         busy = true
-        actionMessage = nil
+        clearFeedback()
         defer { busy = false }
         do {
             try await request(session.api)
-            actionMessage = success
+            showFeedback(.success, success)
             return true
         } catch {
-            actionMessage = display(error)
+            showFeedback(.error, display(error))
             return false
         }
     }
@@ -168,24 +209,50 @@ final class AppModel: ObservableObject {
     private func acknowledgeFromNotification(_ id: UUID, workspace: UUID) async {
         guard let session = credentials, session.workspaceId == workspace else { return }
         do {
-            try await session.api.act(.acknowledge, on: id)
+            let item = try await session.api.act(.acknowledge, on: id)
             if credentials == session {
-                actionMessage = "Acknowledged from notification."
+                apply(item)
+                showFeedback(.success, "Acknowledged from notification.")
                 notifications.clear(id)
             }
         } catch {
             if credentials == session {
-                actionMessage = "Could not acknowledge from notification: " + display(error)
+                showFeedback(.error, "Could not acknowledge from notification: " + display(error))
             }
         }
+    }
+
+    func clearFeedback() {
+        feedbackTask?.cancel()
+        feedback = nil
+    }
+
+    private func showFeedback(_ kind: Feedback.Kind, _ text: String) {
+        clearFeedback()
+        feedback = Feedback(kind: kind, text: text)
+        if kind == .success {
+            feedbackTask = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 3_500_000_000) } catch { return }
+                self?.feedback = nil
+            }
+        }
+    }
+
+    private func apply(_ item: Blocker) {
+        // A poll that started before this write may still contain the previous state.
+        snapshotVersion += 1
+        snapshot?.apply(item)
+        updatePill()
     }
 
     private func synchronize(_ session: Credentials, ledgerKey: String) async {
         var delay = 2
         while !Task.isCancelled && credentials == session {
+            let version = snapshotVersion
             do {
                 let result = try await session.api.snapshot()
                 guard !Task.isCancelled, credentials == session else { return }
+                guard version == snapshotVersion else { continue }
                 guard result.viewerId == session.userId, result.workspaceId == session.workspaceId else {
                     connectionError = "The server returned a different identity."
                     updatePill()
@@ -203,22 +270,13 @@ final class AppModel: ObservableObject {
                 snapshot = result
                 connectionError = nil
                 updatePill()
-                let previousAlerts = alerts
-                let signals = alerts.consume(
-                    incoming, now: Date(), workZone: TimeZone(identifier: result.timeZone) ?? .gmt,
-                    quietZone: .autoupdatingCurrent, quiet: QuietHours(start: quietStart, end: quietEnd)
-                )
-                if alerts != previousAlerts, let data = try? JSONEncoder().encode(alerts) {
-                    defaults.set(data, forKey: ledgerKey)
-                }
-                if !signals.isEmpty {
-                    let delivered = await notifications.deliver(signals, snapshot: result)
-                    guard !Task.isCancelled, credentials == session else { return }
-                    if !delivered { notificationMessage = "Check Blocker’s notification permission in System Settings." }
+                if !requestingNotificationPermission {
+                    await deliverAlerts(incoming, in: result, ledgerKey: ledgerKey)
                 }
                 delay = 2
             } catch {
                 guard !Task.isCancelled, credentials == session else { return }
+                guard version == snapshotVersion else { continue }
                 if let error = error as? APIError, error.status == 401 {
                     connectionError = "This server no longer recognizes this identity. Use Forget this device to start again."
                     updatePill()
@@ -232,6 +290,23 @@ final class AppModel: ObservableObject {
                 try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
             } catch {
                 return
+            }
+        }
+    }
+
+    private func deliverAlerts(_ incoming: [Blocker], in result: Snapshot, ledgerKey: String) async {
+        let previousAlerts = alerts
+        let signals = alerts.consume(
+            incoming, now: Date(), workZone: TimeZone(identifier: result.timeZone) ?? .gmt,
+            quietZone: .autoupdatingCurrent, quiet: QuietHours(start: quietStart, end: quietEnd)
+        )
+        if alerts != previousAlerts, let data = try? JSONEncoder().encode(alerts) {
+            defaults.set(data, forKey: ledgerKey)
+        }
+        if !signals.isEmpty {
+            let delivered = await notifications.deliver(signals, snapshot: result)
+            if !Task.isCancelled && !delivered {
+                notificationMessage = "Check Blocker’s notification permission in System Settings."
             }
         }
     }

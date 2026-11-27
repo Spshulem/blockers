@@ -1,6 +1,6 @@
 # Blocker MVP architecture
 
-The backend is a single Node HTTP process, with no dependencies or network services. It owns identities, invites, authorizations, request transitions, reports, and limits. The native SwiftUI client uses a menu-bar window; AppKit handles a click-through, non-activating floating panel, and UserNotifications handles system alerts and the acknowledgement action. The native app keeps polling in the background with the menu closed. Two-second snapshots simplify reconnects, with backoff on errors. Reports refresh on opening Week or via Refresh.
+The backend is a single Node HTTP process, with no dependencies or network services. It owns identities, invites, authorizations, request transitions, reports, and limits. The native SwiftUI client uses a menu-bar window; AppKit handles a click-through, non-activating floating panel, and UserNotifications handles system alerts and the acknowledgement action. The native app keeps polling in the background with the menu closed. Local actions apply their server-confirmed response immediately. Two-second snapshots bring in the other client’s changes, with backoff on errors. Reports refresh on opening Week or via Refresh.
 
 ## Authorization and data
 

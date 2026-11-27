@@ -24,9 +24,9 @@ public struct Blocker: Decodable, Equatable, Identifiable {
     public let description: String
     public let url: String?
     public let createdAt: Date
-    public let acknowledgedAt: Date?
+    public fileprivate(set) var acknowledgedAt: Date?
     public let resolvedAt: Date?
-    public let lastPokedAt: Date?
+    public fileprivate(set) var lastPokedAt: Date?
 
     public var sourceURL: URL? {
         guard let url, let parts = URLComponents(string: url),
@@ -44,13 +44,35 @@ public struct Snapshot: Decodable {
     public let workspaceName: String
     public let timeZone: String
     public let isOwner: Bool
-    public let inviteExpiresAt: Date?
+    public private(set) var inviteExpiresAt: Date?
     public let members: [Member]
-    public let open: [Blocker]
-    public let recentResolved: [Blocker]
+    public private(set) var open: [Blocker]
+    public private(set) var recentResolved: [Blocker]
 
     public var incoming: [Blocker] { open.filter { $0.recipientId == viewerId } }
     public var outgoing: [Blocker] { open.filter { $0.requesterId == viewerId } }
+
+    public mutating func apply(_ response: Blocker) {
+        // Preserve changes by the other participant already seen by a poll.
+        if response.resolvedAt == nil && recentResolved.contains(where: { $0.id == response.id }) { return }
+        var item = response
+        if let current = open.first(where: { $0.id == item.id }) {
+            item.acknowledgedAt = item.acknowledgedAt ?? current.acknowledgedAt
+            item.lastPokedAt = [item.lastPokedAt, current.lastPokedAt].compactMap { $0 }.max()
+        }
+        if item.resolvedAt != nil {
+            open.removeAll { $0.id == item.id }
+            recentResolved.removeAll { $0.id == item.id }
+            recentResolved.insert(item, at: 0)
+            if recentResolved.count > 20 { recentResolved.removeLast() }
+        } else if let index = open.firstIndex(where: { $0.id == item.id }) {
+            open[index] = item
+        } else {
+            open.insert(item, at: 0)
+        }
+    }
+
+    public mutating func updateInvite(expiry: Date?) { inviteExpiresAt = expiry }
 
     public func name(_ id: UUID) -> String {
         members.first(where: { $0.id == id })?.name ?? "Teammate"

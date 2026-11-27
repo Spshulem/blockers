@@ -78,8 +78,9 @@ public struct API {
         ])
     }
 
-    public func act(_ action: BlockerAction, on id: UUID) async throws {
-        let _: Blocker = try await send("POST", "blockers/\(id.uuidString.lowercased())/\(action.rawValue)", [:])
+    @discardableResult
+    public func act(_ action: BlockerAction, on id: UUID) async throws -> Blocker {
+        try await send("POST", "blockers/\(id.uuidString.lowercased())/\(action.rawValue)", [:])
     }
 
     private func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: String]? = nil) async throws -> T {
