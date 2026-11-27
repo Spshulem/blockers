@@ -12,6 +12,12 @@ struct BlockerDraft {
     var detail = ""
     var source = ""
 
+    var hasContent: Bool { !cleanedDetail.isEmpty || !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    func fitsQuickSend(to id: UUID) -> Bool {
+        (recipient == nil || recipient == id) && source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var cleanedDetail: String {
         detail.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
@@ -24,8 +30,9 @@ final class DashboardPresentation: ObservableObject {
     @Published var showsSettings = false
     @Published var isComposing = false
     @Published var draft = BlockerDraft()
+    var opensSource = false
 
-    func compose(state: Snapshot, recipient: UUID? = nil) {
+    func compose(state: Snapshot, recipient: UUID? = nil, opensSource: Bool = false) {
         let teammates = state.members.filter { $0.id != state.viewerId }
         guard !teammates.isEmpty else { return }
         if let recipient {
@@ -33,6 +40,7 @@ final class DashboardPresentation: ObservableObject {
         } else if teammates.count == 1 {
             draft.recipient = teammates.first?.id
         }
+        self.opensSource = opensSource
         showsSettings = false
         isComposing = true
     }
@@ -42,6 +50,7 @@ final class DashboardPresentation: ObservableObject {
         showsSettings = false
         isComposing = false
         draft = BlockerDraft()
+        opensSource = false
     }
 }
 
@@ -72,6 +81,7 @@ struct Dashboard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(PanelStyle.inset)
             }
+            quickCapture
             if let error = model.connectionError, hasSession {
                 Divider()
                 PanelNotice(text: error, icon: "wifi.slash")
@@ -119,23 +129,40 @@ struct Dashboard: View {
             }
             Spacer(minLength: 6)
             if hasSession && !presentation.isComposing && !presentation.showsSettings {
-                Button(action: { begin() }) {
-                    Label("New blocker", systemImage: "plus")
+                GlassToolbar {
+                    HStack(spacing: 6) {
+                        if let state = model.snapshot, state.isOwner, state.members.count == 1 {
+                            if presentation.page != .team {
+                                Button {
+                                    presentation.page = .team
+                                } label: {
+                                    Label("Invite", systemImage: "person.badge.plus")
+                                }
+                                .blockerPrimaryAction()
+                                .accessibilityLabel("Invite a teammate")
+                            }
+                        } else {
+                            Button(action: { begin() }) {
+                                Label(presentation.draft.hasContent ? "Resume draft" : "New blocker",
+                                      systemImage: presentation.draft.hasContent ? "square.and.pencil" : "plus")
+                            }
+                            .blockerPrimaryAction()
+                            .keyboardShortcut("n", modifiers: .command)
+                            .help("Open composer (⌘N)")
+                            .disabled(!canCompose)
+                        }
+                        Button {
+                            model.clearFeedback()
+                            presentation.showsSettings = true
+                        } label: {
+                            Image(systemName: "gearshape").frame(width: 16, height: 23)
+                        }
+                        .blockerToolbarAction()
+                        .accessibilityLabel("Settings")
+                        .help("Settings (⌘,)")
+                        .keyboardShortcut(",", modifiers: .command)
+                    }
                 }
-                .blockerPrimaryAction()
-                .keyboardShortcut("n", modifiers: .command)
-                .help("New blocker (⌘N)")
-                .disabled(!canCompose)
-
-                Button {
-                    model.clearFeedback()
-                    presentation.showsSettings = true
-                } label: {
-                    Image(systemName: "gearshape").frame(width: 16, height: 23)
-                }
-                .accessibilityLabel("Settings")
-                .help("Settings (⌘,)")
-                .keyboardShortcut(",", modifiers: .command)
             }
             if !hasSession {
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.link)
@@ -164,15 +191,12 @@ struct Dashboard: View {
             SettingsView(model: model)
         } else if let state = model.snapshot {
             if presentation.isComposing {
-                ComposerView(model: model, state: state, draft: $presentation.draft) {
-                    presentation.draft = BlockerDraft()
-                    presentation.isComposing = false
-                    presentation.page = .inbox
-                }
+                ComposerView(model: model, state: state, draft: $presentation.draft,
+                             opensSource: presentation.opensSource, sent: finishSending)
             } else {
                 switch presentation.page {
                 case .inbox:
-                    InboxView(model: model, state: state) { presentation.page = .team }
+                    InboxView(model: model, state: state)
                 case .team:
                     TeamView(model: model, state: state) { begin(recipient: $0) }
                 case .week:
@@ -191,10 +215,30 @@ struct Dashboard: View {
         }
     }
 
-    private func begin(recipient: UUID? = nil) {
+    @ViewBuilder
+    private var quickCapture: some View {
+        if presentation.page == .inbox, !presentation.isComposing, !presentation.showsSettings,
+           let state = model.snapshot, state.members.count == 2,
+           let teammate = state.members.first(where: { $0.id != state.viewerId }),
+           presentation.draft.fitsQuickSend(to: teammate.id) {
+            Divider()
+            QuickCapture(model: model, teammate: teammate, draft: $presentation.draft,
+                         addSource: { begin(recipient: teammate.id, opensSource: true) }, sent: finishSending)
+                .padding(.horizontal, PanelStyle.inset)
+                .padding(.top, 8)
+        }
+    }
+
+    private func finishSending() {
+        presentation.draft = BlockerDraft()
+        presentation.isComposing = false
+        presentation.page = .inbox
+    }
+
+    private func begin(recipient: UUID? = nil, opensSource: Bool = false) {
         guard canCompose, let state = model.snapshot else { return }
         model.clearFeedback()
-        presentation.compose(state: state, recipient: recipient)
+        presentation.compose(state: state, recipient: recipient, opensSource: opensSource)
     }
 
     private func back() {
@@ -289,106 +333,6 @@ private struct WelcomeView: View {
         Task {
             await model.onboard(server: server, workspace: workspace, name: name, code: code, creating: create)
             if model.credentials != nil { connected(create) }
-        }
-    }
-}
-
-@MainActor
-private struct ComposerView: View {
-    enum Field: Hashable { case detail, source }
-
-    @ObservedObject var model: AppModel
-    let state: Snapshot
-    @Binding var draft: BlockerDraft
-    let sent: () -> Void
-
-    @State private var showsSource = false
-    @FocusState private var focused: Field?
-
-    private var teammates: [Member] { state.members.filter { $0.id != state.viewerId } }
-    private var length: Int { draft.cleanedDetail.unicodeScalars.count }
-    private var canSend: Bool {
-        model.connectionError == nil && !model.busy && (1...240).contains(length) &&
-            teammates.contains(where: { $0.id == draft.recipient })
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                Text("To").font(.callout).foregroundStyle(.secondary)
-                if teammates.count == 1, let teammate = teammates.first {
-                    Label(teammate.name, systemImage: "person.crop.circle")
-                        .font(.callout.weight(.medium))
-                        .accessibilityLabel("Recipient: \(teammate.name)")
-                } else {
-                    Picker("Recipient", selection: $draft.recipient) {
-                        Text("Choose a teammate").tag(Optional<UUID>.none)
-                        ForEach(teammates) { member in Text(member.name).tag(Optional(member.id)) }
-                    }
-                    .labelsHidden()
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("Recipient")
-                }
-                Spacer()
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                SectionHeading("What are you waiting on?")
-                TextField("e.g. Sign-off on the release notes", text: $draft.detail, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(3...5)
-                    .focused($focused, equals: .detail)
-                    .accessibilityLabel("Blocker description")
-                HStack {
-                    Text("Give them enough context to act.").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if length > 200 {
-                        Text("\(length)/240")
-                            .font(.caption).monospacedDigit()
-                            .foregroundStyle(length > 240 ? Color.red : .secondary)
-                    }
-                }
-            }
-            if showsSource || !draft.source.isEmpty {
-                TextField("Paste an HTTP or HTTPS source link", text: $draft.source)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused, equals: .source)
-                    .accessibilityLabel("Optional source link")
-            } else {
-                Button {
-                    showsSource = true
-                    Task {
-                        await Task.yield()
-                        focused = .source
-                    }
-                } label: {
-                    Label("Add source link", systemImage: "link.badge.plus")
-                }
-                .buttonStyle(.borderless)
-            }
-
-            Divider()
-            HStack {
-                Spacer()
-                Text("⌘↩").font(.caption.monospaced()).foregroundStyle(.secondary).accessibilityHidden(true)
-                Button(action: send) {
-                    Label(model.busy ? "Sending…" : "Send blocker", systemImage: "arrow.up.right")
-                }
-                    .blockerPrimaryAction()
-                    .disabled(!canSend)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-        }
-        .task {
-            await Task.yield()
-            focused = .detail
-        }
-    }
-
-    private func send() {
-        guard canSend, let recipient = draft.recipient else { return }
-        Task {
-            if await model.send(to: recipient, description: draft.cleanedDetail, url: draft.source) { sent() }
         }
     }
 }

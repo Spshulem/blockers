@@ -22,6 +22,50 @@ extension View {
     }
 }
 
+struct GlassToolbar<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 4, content: content)
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func blockerToolbarAction() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            self.buttonStyle(.glass)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+        #else
+        self.buttonStyle(.bordered)
+        #endif
+    }
+}
+
+struct MemberBadge: View {
+    let name: String
+
+    var body: some View {
+        Text(String(name.prefix(1)).uppercased())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 24)
+            .background(.quaternary, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 struct BlockerMark: View {
     var body: some View {
         Image(systemName: "link")

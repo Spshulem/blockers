@@ -43,8 +43,20 @@ final class BlockerCoreTests: XCTestCase {
         let code = try XCTUnwrap(alice.inviteCode)
         let bob = try await api.join(name: "Bob", code: code)
         XCTAssertNotEqual(alice.userId, bob.userId)
+        let bobby = try await api.join(name: "Bobby Chen", code: code)
+        let nora = try await api.join(name: "Nóra Reyes", code: code)
         let a = try API(base: base, token: alice.token)
         let b = try API(base: base, token: bob.token)
+        let roster = try await a.snapshot().members
+        func search(_ query: String) -> RecipientSearch {
+            RecipientSearch(members: roster, viewerID: alice.userId, query: query, locale: Locale(identifier: "en_US"))
+        }
+        XCTAssertFalse(search("").matches.contains { $0.id == alice.userId })
+        XCTAssertEqual(search("bo").matches.map(\.id), [bob.userId, bobby.userId])
+        XCTAssertNil(search("bo").unambiguousMatch)
+        XCTAssertEqual(search("bob").unambiguousMatch?.id, bob.userId)
+        XCTAssertEqual(search("re nOr").unambiguousMatch?.id, nora.userId)
+        XCTAssertTrue(search("nobody").matches.isEmpty)
         let link = "https://example.test/issues/11"
         let item = try await a.send(to: bob.userId, description: "Need approval", url: link)
         let incoming = try await b.snapshot()

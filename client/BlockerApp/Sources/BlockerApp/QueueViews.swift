@@ -5,61 +5,20 @@ import SwiftUI
 struct InboxView: View {
     @ObservedObject var model: AppModel
     let state: Snapshot
-    let invite: () -> Void
 
     private var canAct: Bool { !model.busy && model.connectionError == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 19) {
-            VStack(alignment: .leading, spacing: 6) {
-                SectionHeading("For you", count: state.incoming.count)
-                if state.incoming.isEmpty {
-                    EmptyQueue(icon: "tray", title: "You’re caught up", detail: "New blockers for you will appear here.")
+            if state.incoming.isEmpty && state.outgoing.isEmpty {
+                if state.members.count == 1 && state.isOwner {
+                    EmptyQueue(icon: "person.crop.circle.badge.plus", title: "Invite a teammate",
+                               detail: "Share an invite code to send your first blocker.")
                 } else {
-                    let incoming = state.incoming.sorted { lhs, rhs in
-                        if (lhs.acknowledgedAt == nil) != (rhs.acknowledgedAt == nil) { return lhs.acknowledgedAt == nil }
-                        return lhs.createdAt > rhs.createdAt
-                    }
-                    ForEach(incoming) { item in
-                        RequestRow(item: item, direction: "From \(state.name(item.requesterId))") {
-                            if item.acknowledgedAt == nil {
-                                Button("Acknowledge") { Task { await model.act(.acknowledge, on: item.id) } }
-                                    .buttonStyle(.bordered)
-                                    .disabled(!canAct)
-                            }
-                        }
-                        Divider()
-                    }
+                    EmptyQueue(icon: "tray", title: "You’re caught up", detail: "Incoming and outgoing blockers will appear here.")
                 }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                SectionHeading("Waiting on others", count: state.outgoing.count)
-                if state.outgoing.isEmpty {
-                    EmptyQueue(icon: "arrow.up.right", title: "Nothing pending",
-                               detail: state.members.count == 1 ? "Invite a teammate to send your first blocker." : "Requests you send will appear here.")
-                    if state.members.count == 1 && state.isOwner {
-                        Button("Invite a teammate", action: invite).buttonStyle(.link)
-                    }
-                } else {
-                    ForEach(state.outgoing) { item in
-                        RequestRow(item: item, direction: "To \(state.name(item.recipientId))") {
-                            HStack(spacing: 6) {
-                                if let lastPoke = item.lastPokedAt {
-                                    TimelineView(.periodic(from: lastPoke, by: 15)) { context in
-                                        poke(item, enabled: context.date.timeIntervalSince(lastPoke) >= 900)
-                                    }
-                                } else {
-                                    poke(item, enabled: true)
-                                }
-                                Button("Resolve") { Task { await model.act(.resolve, on: item.id) } }
-                                    .buttonStyle(.bordered)
-                                    .disabled(!canAct)
-                            }
-                        }
-                        Divider()
-                    }
-                }
+            } else {
+                activeRequests
             }
             if !state.recentResolved.isEmpty {
                 DisclosureGroup("Recently resolved") {
@@ -70,6 +29,52 @@ struct InboxView: View {
                     }
                 }
                 .font(.callout)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var activeRequests: some View {
+        let incoming = state.incoming.sorted { lhs, rhs in
+            if (lhs.acknowledgedAt == nil) != (rhs.acknowledgedAt == nil) { return lhs.acknowledgedAt == nil }
+            return lhs.createdAt > rhs.createdAt
+        }
+        let outgoing = state.outgoing
+        if !incoming.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionHeading("For you", count: incoming.count)
+                ForEach(incoming) { item in
+                    RequestRow(item: item, direction: "From \(state.name(item.requesterId))") {
+                        if item.acknowledgedAt == nil {
+                            Button("Acknowledge") { Task { await model.act(.acknowledge, on: item.id) } }
+                                .buttonStyle(.bordered)
+                                .disabled(!canAct)
+                        }
+                    }
+                    if item.id != incoming.last?.id { Divider() }
+                }
+            }
+        }
+        if !outgoing.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionHeading("Waiting on others", count: outgoing.count)
+                ForEach(outgoing) { item in
+                    RequestRow(item: item, direction: "To \(state.name(item.recipientId))") {
+                        HStack(spacing: 6) {
+                            if let lastPoke = item.lastPokedAt {
+                                TimelineView(.periodic(from: lastPoke, by: 15)) { context in
+                                    poke(item, enabled: context.date.timeIntervalSince(lastPoke) >= 900)
+                                }
+                            } else {
+                                poke(item, enabled: true)
+                            }
+                            Button("Resolve") { Task { await model.act(.resolve, on: item.id) } }
+                                .buttonStyle(.bordered)
+                                .disabled(!canAct)
+                        }
+                    }
+                    if item.id != outgoing.last?.id { Divider() }
+                }
             }
         }
     }
@@ -110,12 +115,7 @@ struct TeamView: View {
                     .padding(.bottom, 4)
                 ForEach(state.members) { member in
                     HStack(spacing: 8) {
-                        Text(String(member.name.prefix(1)).uppercased())
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .background(.quaternary, in: Circle())
-                            .accessibilityHidden(true)
+                        MemberBadge(name: member.name)
                         Text(member.name).font(.callout).lineLimit(1)
                         Spacer(minLength: 6)
                         if member.id == state.viewerId {
@@ -216,12 +216,13 @@ struct RequestRow<Actions: View>: View {
     private var status: some View {
         let label = if item.resolvedAt != nil { "Resolved" }
             else if item.acknowledgedAt != nil { "Acknowledged" }
-            else { "Awaiting reply" }
+            else { "Unacknowledged" }
         let symbol = if item.resolvedAt != nil { "checkmark.circle.fill" }
             else if item.acknowledgedAt != nil { "checkmark.circle" }
             else { "circle.dotted" }
         let time = item.resolvedAt ?? item.acknowledgedAt
-        let hint = time.map { "\(label) \($0.formatted(date: .abbreviated, time: .standard))" } ?? label
+        let hint = time.map { "\(label) \($0.formatted(date: .abbreviated, time: .standard))" }
+            ?? "\(label); sent \(item.createdAt.formatted(date: .abbreviated, time: .standard))"
         let details = if item.resolvedAt != nil, let acknowledged = item.acknowledgedAt {
             hint + "; acknowledged \(acknowledged.formatted(date: .abbreviated, time: .standard))"
         } else {
