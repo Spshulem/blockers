@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+artifacts/
+backend/data.json
+backend/data.json.*.tmp
+node_modules/

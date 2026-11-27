@@ -1,0 +1,74 @@
+import XCTest
+@testable import BlockerCore
+
+final class BlockerCoreTests: XCTestCase {
+    func testHourlyReminderRespectsWorkspaceHoursAndQuietHoursAcrossMidnight() throws {
+        func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+        let zone = TimeZone(identifier: "America/Los_Angeles")!
+        let request = Blocker(
+            id: UUID(), requesterId: UUID(), recipientId: UUID(), description: "Need a review",
+            url: nil, createdAt: date("2026-11-12T20:00:00Z"),
+            acknowledgedAt: nil, resolvedAt: nil, lastPokedAt: nil
+        )
+        let second = Blocker(
+            id: UUID(), requesterId: UUID(), recipientId: request.recipientId, description: "Need an estimate",
+            url: nil, createdAt: date("2026-11-12T20:01:00Z"),
+            acknowledgedAt: nil, resolvedAt: nil, lastPokedAt: nil
+        )
+        let quiet = QuietHours(start: 18, end: 10)
+        var state = AlertLedger()
+        func consume(_ text: String, quietZone: TimeZone = zone) -> [Alert] {
+            state.consume([request, second], now: date(text), workZone: zone, quietZone: quietZone, quiet: quiet)
+        }
+        XCTAssertEqual(consume("2026-11-12T20:01:00Z"), [.newRequest(request), .newRequest(second)])
+        XCTAssertEqual(consume("2026-11-12T20:59:00Z"), [])
+        XCTAssertEqual(consume("2026-11-12T21:00:00Z"), [.hourly(count: 2)])
+        let restored = try JSONDecoder().decode(AlertLedger.self, from: JSONEncoder().encode(state))
+        state = restored
+        XCTAssertEqual(consume("2026-11-12T21:20:00Z"), [])
+        XCTAssertEqual(consume("2026-11-12T22:00:00Z"), [.hourly(count: 2)])
+        XCTAssertEqual(consume("2026-11-13T01:00:00Z"), []) // 17:00 in the workspace
+        XCTAssertEqual(consume("2026-11-13T17:00:00Z"), []) // 09:00; still quiet
+        XCTAssertEqual(consume("2026-11-13T18:00:00Z"), [.hourly(count: 2)])
+        XCTAssertEqual(consume("2026-11-13T19:00:00Z", quietZone: TimeZone(identifier: "Asia/Tokyo")!), [])
+        XCTAssertEqual(consume("2026-11-14T19:00:00Z"), []) // Saturday
+    }
+
+    func testSwiftClientsAgainstRunningServer() async throws {
+        guard let base = ProcessInfo.processInfo.environment["BLOCKER_TEST_URL"] else {
+            throw XCTSkip("Set BLOCKER_TEST_URL to a disposable Blocker server.")
+        }
+        let api = try API(base: base)
+        let alice = try await api.create(workspace: "Release", name: "Alice", timeZone: "America/Chicago")
+        let code = try XCTUnwrap(alice.inviteCode)
+        let bob = try await api.join(name: "Bob", code: code)
+        XCTAssertNotEqual(alice.userId, bob.userId)
+        let a = try API(base: base, token: alice.token)
+        let b = try API(base: base, token: bob.token)
+        let link = "https://example.test/issues/11"
+        let item = try await a.send(to: bob.userId, description: "Need approval", url: link)
+        let incoming = try await b.snapshot()
+        XCTAssertEqual(incoming.open.first?.id, item.id)
+        XCTAssertEqual(incoming.open.first?.url, link)
+        var alerts = AlertLedger()
+        func consume(_ state: Snapshot) -> [Alert] {
+            alerts.consume(state.incoming, now: Date(), workZone: .gmt, quietZone: .gmt,
+                           quiet: QuietHours(start: 0, end: 0))
+        }
+        XCTAssertEqual(consume(incoming), [.newRequest(item)])
+        XCTAssertEqual(consume(incoming), [])
+        try await a.act(.poke, on: item.id)
+        let poked = try await b.snapshot()
+        XCTAssertEqual(consume(poked), [.poke(try XCTUnwrap(poked.incoming.first))])
+        try await b.act(.acknowledge, on: item.id)
+        let sent = try await a.snapshot()
+        XCTAssertNotNil(sent.open.first?.acknowledgedAt)
+        try await a.act(.resolve, on: item.id)
+        let resolved = try await b.snapshot()
+        XCTAssertEqual(resolved.open.count, 0)
+        XCTAssertEqual(resolved.recentResolved.first?.id, item.id)
+        let report = try await a.report()
+        XCTAssertEqual(report.sources.first?.blocker.id, item.id)
+        XCTAssertEqual(report.totals.sentAckCount, 1)
+    }
+}

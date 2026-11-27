@@ -1,0 +1,11 @@
+{
+  "name": "blocker-mvp",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node backend/server.mjs",
+    "test": "node --test tests/backend.test.mjs",
+    "verify:swift": "node tests/verify-swift.mjs"
+  }
+}

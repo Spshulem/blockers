@@ -1,0 +1,63 @@
+# Blocker
+
+Blocker is a standalone macOS menu-bar app for tracking what teammates are waiting on. It pairs a native SwiftUI/AppKit client with a dependency-free, loopback-only Node server. There are no accounts with outside services.
+
+## Run the two-user demo
+
+You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Run these commands at the repo root on the Mac.
+
+**Terminal 1 — shared backend:**
+
+```sh
+BLOCKER_DATA_FILE="$PWD/backend/data.json" npm start
+```
+
+Check it from a second terminal: `curl http://localhost:4317/api/health` should return `{"ok":true}`.
+
+**Terminal 2 — separate Alice and Bob app instances:**
+
+```sh
+./scripts/build-macos-app.sh Alice
+./scripts/build-macos-app.sh Bob
+open -n "$PWD/dist/Blocker-Alice.app"
+open -n "$PWD/dist/Blocker-Bob.app"
+```
+
+The build script makes locally signed app bundles. Use the bundles for notification testing. Each has its own bundle ID, Keychain entry, settings, and menu-bar icon. To tell them apart during setup, launch only Alice first, then launch Bob after creating the workspace. Both use `http://localhost:4317`.
+
+1. In Alice, choose **Create workspace**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. Settings opens with the pairing code. Copy it.
+2. In Bob, choose **Join workspace**, use display name **Bob**, paste the code, and allow notifications. Alice’s **Requests** tab will now let her choose Bob.
+3. In Alice, click **New blocker**, choose Bob, enter `Need sign-off on the release notes`, and optionally add `https://example.com/tickets/42`. Send it. Both instances update within about two seconds while connected. Bob’s incoming count and Alice’s outgoing count increase. Open **Team** to see Alice → Bob and the reason.
+4. In Bob’s **Settings**, enable the floating attention pill. Check that it stays visible while you type in another app. In Alice, click **Poke** to send Bob an extra alert. Alice can poke again after 15 minutes.
+5. Expand Bob’s macOS notification in Notification Center and choose **Acknowledge**. If macOS hides notification actions, use **Acknowledge** in Bob’s **Requests**. Alice sees the timestamp appear without refreshing.
+6. Click **Resolve** in Alice. Both counts fall, the team row disappears, and Bob’s pill hides. **Recently resolved** shows the closed request. In either instance open **Week** and refresh to see acknowledgement time, working time, and the source request. Outside workspace work hours, the waiting contribution can be zero.
+7. In Alice’s **Settings**, revoke the pairing code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.
+
+For two physical Macs, run one bundle on each Mac. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
+
+```sh
+ssh -N -L 4317:127.0.0.1:4317 USER@HOST
+```
+
+Both apps still point to `http://localhost:4317`. The backend binds to `127.0.0.1`; no public endpoint or LAN exposure is needed. If port 4317 is occupied, set `BLOCKER_PORT` before starting the server and use the corresponding local URL in both apps.
+
+With no `BLOCKER_DATA_FILE` the server keeps everything in memory; restarting clears workspaces and sessions. To redo the demo against a fresh server, choose **Settings → Forget this device** in each app and start a server using a new data file (or start it without a file). A forgotten identity cannot be recovered in this MVP.
+
+## What the app measures
+
+- **Time to acknowledge:** average elapsed time from creation to acknowledgement, separately for sent and received requests acknowledged during the last seven days.
+- **Working time waiting:** summed request time up to resolution (or now for open blockers), clipped to the last seven days and to weekday 09:00–17:00 in the workspace time zone. Overlapping requests count separately. **Week** lists the underlying requests and each contribution.
+- **Reminders:** one batch per work hour when any open incoming request is at least an hour old. Defaults to quiet from 18:00 to 08:00 in the Mac’s time zone. Set both hours equal to turn quiet hours off. Quiet hours apply to batched reminders; new requests and pokes can alert immediately.
+
+## Checks and gaps
+
+```sh
+npm test
+npm run verify:swift
+```
+
+The Node tests open a real local server and drive multiple independent identities. The Swift check starts a disposable server, runs the same API client code used by the macOS app under two identities, and checks reminder batching and quiet hours with a fixed clock. Swift is required for the second command; the core checks run on Linux or macOS.
+
+The native app target, bundled launch, menu-bar layout, focus behavior, notification permission and notification action still need an actual Mac. Neither a two-Mac run nor native notification delivery was verified here. Notifications and reminders require the app to be running; reconnecting catches up to current open requests, rather than replaying every event missed while offline. The optional source accepts HTTP(S) links, including Slack, webmail, and tickets. Sending messages through Slack or email is deferred.
+
+See [architecture](docs/architecture.md) for the security model and local storage limits.
