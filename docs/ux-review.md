@@ -1,5 +1,7 @@
 # Blocker menu UX review
 
+See the [native redesign](native-redesign.md) for the latest captures and persistent alert behavior. This document records the earlier audit and the remaining interactive checklist.
+
 This review traces the original SwiftUI menu at `cd6fb96` and the interaction changes through `f1ba78d` and the current build. For this pass, the baseline and updated SwiftUI views were captured on macOS 27.3 with Xcode 27.2 and inspected in light and dark appearances. The captures use real app views hosted offscreen with sample data seeded through the local backend; they don’t show Notification Center or how the popover refracts a live desktop. The interaction counts are from the implemented paths and exclude opening the menu, typing, and first-run OS permission prompts.
 
 [Before and after](ux/native-comparison.jpg) · [Eight captured views](ux/native-review.jpg)
@@ -33,4 +35,4 @@ On macOS 27.3, the installed app reopened to a live WindowServer popover. An aut
 1. Owner’s first session on Team and recipient’s Join form. Check focus order and that permission handling allows the workspace to open.
 2. Quick send with one teammate: verify Return only sends from the field, **To [name]** stays visible, and the link button carries the existing draft into the full composer. Add a third profile for multi-person search: test case and accent differences, ambiguous prefixes, arrow keys on macOS 14+, and the direct Team action. Verify **⌘N**, **⌘Return**, Escape, draft retention across menu close, and optional source focus.
 3. Inbox before and after acknowledgement and resolution. Check immediate local feedback, the other client’s timestamp, poke cooldown, notification delivery, pressing Acknowledge directly, clicking an individual notification to open its detail, clicking a summary to open Inbox, and whether long names, source hosts, and a 240-character reason remain readable.
-4. Team, Week, and Settings with realistic request data. Review light and dark appearances, Increase Contrast, Reduce Transparency, and VoiceOver labels and tab order. Verify that the pill stays visible without taking focus or intercepting clicks.
+4. Team, Week, and Settings with realistic request data. Review light and dark appearances, Increase Contrast, Reduce Transparency, and VoiceOver labels and tab order. Verify that the desktop reminder stays visible without taking focus, opens the correct view when clicked, and hides when no requests remain unanswered.

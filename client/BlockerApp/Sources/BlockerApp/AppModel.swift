@@ -4,9 +4,10 @@ import SwiftUI
 
 @MainActor
 final class AppModel: ObservableObject {
-    static let shared = AppModel()
+    static let shared = AppModel(restoringSession: true) { nil }
 
     @Published private(set) var credentials: Credentials?
+    @Published private(set) var restoringSession: Bool
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var report: WeeklyReport?
     @Published private(set) var inviteCode: String?
@@ -21,6 +22,7 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var feedback: Feedback?
     @Published private(set) var notificationMessage: String?
+    @Published private(set) var notificationStyle: DesktopNotificationStyle?
     @Published private(set) var openedNotification: NotificationDestination?
     @Published private(set) var keychainMessage: String?
     @Published var showPill: Bool {
@@ -34,6 +36,8 @@ final class AppModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let pill = AttentionPill()
+    private var restorationTask: Task<Void, Never>?
+    private var pendingDestination: NotificationDestination?
     private var syncTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
     private var snapshotVersion = 0
@@ -44,8 +48,10 @@ final class AppModel: ObservableObject {
         open: { [weak self] destination in self?.openFromNotification(destination) }
     )
 
-    init(defaults: UserDefaults = .standard, loadSession: () throws -> Credentials? = Credentials.load) {
+    init(defaults: UserDefaults = .standard, restoringSession: Bool = false,
+         loadSession: () throws -> Credentials?) {
         self.defaults = defaults
+        self.restoringSession = restoringSession
         showPill = defaults.bool(forKey: "showPill")
         quietStart = defaults.object(forKey: "quietStart") as? Int ?? 18
         quietEnd = defaults.object(forKey: "quietEnd") as? Int ?? 8
@@ -57,6 +63,29 @@ final class AppModel: ObservableObject {
     }
 
     func installNotificationActions() { notifications.install() }
+
+    func restoreSession() {
+        guard credentials == nil, restorationTask == nil else { return }
+        restoringSession = true
+        keychainMessage = nil
+        restorationTask = Task {
+            // macOS can wait for the user to approve a local build’s Keychain access.
+            let result = await Task.detached(priority: .userInitiated) { Result { try Credentials.load() } }.value
+            switch result {
+            case .success(let saved):
+                credentials = saved
+            case .failure:
+                keychainMessage = "Blocker needs access to your saved session in Keychain."
+            }
+            restoringSession = false
+            restorationTask = nil
+            if credentials != nil {
+                start()
+                if let pendingDestination { openFromNotification(pendingDestination) }
+            }
+            pendingDestination = nil
+        }
+    }
 
     func start() {
         guard let session = credentials else { return }
@@ -73,7 +102,7 @@ final class AppModel: ObservableObject {
     }
 
     func onboard(server: String, workspace: String, name: String, code: String, creating: Bool) async {
-        guard !busy, credentials == nil else { return }
+        guard !busy, credentials == nil, !restoringSession, keychainMessage == nil else { return }
         busy = true
         clearFeedback()
         defer { busy = false }
@@ -134,7 +163,13 @@ final class AppModel: ObservableObject {
 
     private func finishNotificationPermissionRequest() async {
         notificationMessage = await notifications.requestPermission()
+        await refreshNotificationStyle()
         requestingNotificationPermission = false
+    }
+
+    func refreshNotificationStyle() async {
+        let style = await notifications.presentationStyle()
+        if notificationStyle != style { notificationStyle = style }
     }
 
     func send(to recipient: UUID, description: String, url: String) async -> Bool {
@@ -214,6 +249,10 @@ final class AppModel: ObservableObject {
     }
 
     private func openFromNotification(_ destination: NotificationDestination) {
+        if restoringSession {
+            pendingDestination = destination
+            return
+        }
         guard let session = credentials,
               destination.belongsTo(workspaceID: session.workspaceId, userID: session.userId) else { return }
         clearFeedback()
@@ -221,6 +260,10 @@ final class AppModel: ObservableObject {
     }
 
     private func acknowledgeFromNotification(_ destination: NotificationDestination) async {
+        if restoringSession {
+            restoreSession()
+            await restorationTask?.value
+        }
         guard let session = credentials, let id = destination.blockerID,
               destination.belongsTo(workspaceID: session.workspaceId, userID: session.userId) else { return }
         do {
@@ -334,7 +377,10 @@ final class AppModel: ObservableObject {
     }
 
     private func updatePill() {
-        pill.update(count: showPill && connectionError == nil ? snapshot?.incoming.count ?? 0 : 0)
+        let summary = showPill
+            ? snapshot.flatMap { AttentionSummary(snapshot: $0, isOffline: connectionError != nil) }
+            : nil
+        pill.update(summary) { [weak self] destination in self?.openFromNotification(destination) }
     }
 
     private func display(_ error: Error) -> String {

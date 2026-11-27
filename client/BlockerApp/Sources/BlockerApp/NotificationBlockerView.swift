@@ -8,7 +8,8 @@ struct NotificationBlockerView: View {
     let requester: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
+            PageTitle(title: "Blocker")
             HStack(spacing: 7) {
                 MemberBadge(name: requester)
                 Text("From \(requester)")
@@ -17,19 +18,19 @@ struct NotificationBlockerView: View {
                 RequestStatus(item: item)
             }
             Text(item.description)
-                .font(.title3.weight(.medium))
+                .font(.system(size: 19, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
             if let link = item.sourceURL { SourceLink(link: link) }
             if item.resolvedAt == nil && item.acknowledgedAt == nil {
-                Divider()
                 Button {
                     Task { await model.act(.acknowledge, on: item.id) }
                 } label: {
                     Label("Acknowledge", systemImage: "checkmark")
                 }
                 .blockerPrimaryAction()
+                .blockerButtonShape()
                 .disabled(model.busy || model.connectionError != nil)
             }
         }

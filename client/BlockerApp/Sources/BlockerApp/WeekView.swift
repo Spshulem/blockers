@@ -7,15 +7,20 @@ struct WeekView: View {
     let state: Snapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                SectionHeading("Last 7 days")
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top) {
+                PageTitle(title: "This week", subtitle: "Last 7 days")
                 Spacer()
                 Button {
                     Task { await model.loadReport() }
                 } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 14, height: 16)
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .labelColor))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
                 }
+                .blockerToolbarAction()
                 .accessibilityLabel("Refresh weekly report")
                 .help("Refresh weekly report")
                 .disabled(model.reportLoading || model.connectionError != nil)
@@ -32,11 +37,11 @@ struct WeekView: View {
     @ViewBuilder
     private func reportContent(_ report: WeeklyReport) -> some View {
         let totals = report.totals
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-            GridRow {
-                metric("You waited on others", value: duration(totals.waitingOnOthersSeconds))
-                metric("Others waited on you", value: duration(totals.othersWaitedOnYouSeconds))
-            }
+        HStack(alignment: .top, spacing: 8) {
+            metric("You waited on others", value: duration(totals.waitingOnOthersSeconds),
+                   icon: "arrow.up.right", tint: PanelStyle.accent)
+            metric("Others waited on you", value: duration(totals.othersWaitedOnYouSeconds),
+                   icon: "arrow.down.left", tint: PanelStyle.attention)
         }
         Text("Working time · weekdays 09:00–17:00 · \(report.timeZone)")
             .font(.caption).foregroundStyle(.secondary)
@@ -66,12 +71,15 @@ struct WeekView: View {
         }
     }
 
-    private func metric(_ title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(value).font(.title2.weight(.medium)).monospacedDigit()
-            Text(title).font(.caption).foregroundStyle(.secondary)
+    private func metric(_ title: String, value: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(tint).accessibilityHidden(true)
+            Text(value).font(.system(size: 23, weight: .semibold)).tracking(-0.5).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(tint.opacity(0.075), in: RoundedRectangle(cornerRadius: PanelStyle.radius))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title): \(value)")
     }

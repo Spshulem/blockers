@@ -24,52 +24,60 @@ struct QuickCapture: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                MemberBadge(name: teammate.name, size: 16)
                 Text("To").foregroundStyle(.secondary)
-                Text(teammate.name).fontWeight(.medium).lineLimit(1)
+                Text(teammate.name).fontWeight(.semibold).lineLimit(1)
                 Spacer(minLength: 6)
                 let length = draft.cleanedDetail.unicodeScalars.count
                 if length > 200 {
                     Text("\(length)/240").monospacedDigit()
                         .foregroundStyle(length > 240 ? Color.red : .secondary)
                 }
-                Button(action: addSource) {
-                    Image(systemName: "link.badge.plus")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Add source link")
-                .help("Add source link")
-                .disabled(!canEdit)
             }
             .font(.caption)
+            .padding(.leading, 2)
 
             HStack(spacing: 8) {
                 TextField("What are you waiting on?", text: detail)
                     .textFieldStyle(.plain)
+                    .font(.callout)
                     .focused($quickFieldFocused)
                     .onSubmit(send)
                     .accessibilityLabel("Blocker description for \(teammate.name)")
                     .disabled(!canEdit)
+                Button(action: addSource) {
+                    Image(systemName: "link")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add source link")
+                .help("Add source link")
+                .disabled(!canEdit)
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.callout.weight(.semibold))
                         .frame(width: 14, height: 14)
                 }
+                .blockerButtonShape(circular: true)
                 .blockerPrimaryAction()
+                .controlSize(.small)
                 .accessibilityLabel("Send blocker to \(teammate.name)")
                 .help("Send to \(teammate.name) (Return)")
                 .disabled(!canSend)
             }
-            .padding(.leading, 9)
-            .padding(.trailing, 3)
-            .padding(.vertical, 3)
-            .background(.background, in: RoundedRectangle(cornerRadius: PanelStyle.radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: PanelStyle.radius)
-                    .strokeBorder(quickFieldFocused ? PanelStyle.accent.opacity(0.6) : Color.primary.opacity(0.12))
-                    .allowsHitTesting(false)
-            }
+            .padding(.leading, 2)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: PanelStyle.radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: PanelStyle.radius)
+                .strokeBorder(quickFieldFocused ? PanelStyle.accent.opacity(0.65) : Color.primary.opacity(0.09))
+                .allowsHitTesting(false)
         }
     }
 
@@ -142,10 +150,17 @@ struct ComposerView: View {
             VStack(alignment: .leading, spacing: 6) {
                 SectionHeading("What are you waiting on?")
                 TextField("e.g. Sign-off on the release notes", text: $draft.detail, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .lineLimit(3...5)
                     .focused($focused, equals: .detail)
                     .accessibilityLabel("Blocker description")
+                    .padding(11)
+                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: PanelStyle.radius))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: PanelStyle.radius)
+                            .strokeBorder(focused == .detail ? PanelStyle.accent.opacity(0.65) : Color.primary.opacity(0.09))
+                            .allowsHitTesting(false)
+                    }
                 if length > 200 {
                     Text("\(length)/240")
                         .font(.caption).monospacedDigit()

@@ -1,67 +1,100 @@
 import AppKit
+import BlockerCore
 import SwiftUI
 
 @MainActor
-final class AttentionPill {
+final class AttentionPill: NSObject {
     private var panel: NSPanel?
-    private var previousCount = 0
+    private var summary: AttentionSummary?
+    private var open: ((NotificationDestination) -> Void)?
 
-    func update(count: Int) {
-        guard count != previousCount else { return }
-        previousCount = count
-        guard count > 0 else {
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    func update(_ summary: AttentionSummary?, open: @escaping (NotificationDestination) -> Void) {
+        guard self.summary != summary else { return }
+        self.summary = summary
+        self.open = summary == nil ? nil : open
+        if summary == nil {
             panel?.orderOut(nil)
             panel = nil
-            return
+        } else {
+            show()
         }
-        let size = NSSize(width: 232, height: 46)
+    }
+
+    @objc private func screenChanged() { show() }
+
+    private func show() {
+        guard let summary, let screen = NSScreen.screens.first else { return }
+        let size = AttentionPillContents.size
+        let frame = screen.visibleFrame
+        let bounds = NSRect(x: frame.maxX - size.width - 14, y: frame.minY + 14,
+                            width: size.width, height: size.height)
         if panel == nil {
-            guard let screen = NSScreen.main ?? NSScreen.screens.first else {
-                previousCount = 0
-                return
-            }
-            let frame = screen.visibleFrame
-            let window = NSPanel(
-                contentRect: NSRect(x: frame.maxX - size.width - 16, y: frame.minY + 16,
-                                    width: size.width, height: size.height),
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-            )
+            let window = ReminderPanel(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel],
+                                       backing: .buffered, defer: false)
             window.level = .floating
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             window.hidesOnDeactivate = false
-            window.ignoresMouseEvents = true
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
+            window.setAccessibilityTitle("Blocker desktop reminder")
             panel = window
         }
-        panel?.contentView = NSHostingView(rootView: PillContents(count: count, size: size))
+        panel?.contentView = NSHostingView(rootView: AttentionPillContents(summary: summary) { [weak self] in
+            self?.open?(summary.destination)
+        })
+        panel?.setFrame(bounds, display: true)
         panel?.orderFrontRegardless()
     }
 }
 
-private struct PillContents: View {
+private final class ReminderPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+struct AttentionPillContents: View {
+    static let size = CGSize(width: 228, height: 57)
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    let count: Int
-    let size: NSSize
+    let summary: AttentionSummary
+    let open: () -> Void
 
     var body: some View {
-        surface
-            .padding(4)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(count == 1 ? "1 blocker needs your attention" : "\(count) blockers need your attention")
+        Button(action: open) {
+            surface
+        }
+        .buttonStyle(.plain)
+        .padding(3)
+        .accessibilityLabel(summary.count == 1 ? "1 blocker needs your reply" : "\(summary.count) blockers need your reply")
+        .accessibilityHint(summary.count == 1 ? "Opens the blocker" : "Opens your inbox")
     }
 
     private var contents: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "link")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PanelStyle.accent)
-            Text(count == 1 ? "1 blocker for you" : "\(count) blockers for you")
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
+        HStack(spacing: 9) {
+            BlockerMark(size: 29)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summary.count == 1 ? "1 blocker needs you" : "\(summary.count) blockers need you")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .labelColor))
+                    .monospacedDigit()
+                Text(summary.isOffline ? "Waiting to sync" : summary.count == 1 ? "Open blocker" : "Open inbox")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
         }
-        .frame(width: size.width - 8, height: size.height - 8)
+        .padding(.horizontal, 11)
+        .frame(width: Self.size.width - 6, height: Self.size.height - 6)
+        .contentShape(Capsule())
     }
 
     @ViewBuilder
@@ -72,7 +105,7 @@ private struct PillContents: View {
         } else {
             #if compiler(>=6.2)
             if #available(macOS 26, *) {
-                contents.glassEffect(.regular, in: Capsule())
+                contents.glassEffect(.regular.interactive(), in: Capsule())
             } else {
                 material
             }

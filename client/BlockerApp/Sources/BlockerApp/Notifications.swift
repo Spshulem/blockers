@@ -2,6 +2,21 @@ import BlockerCore
 import Foundation
 import UserNotifications
 
+enum DesktopNotificationStyle: Equatable {
+    case unavailable, notRequested, off, centerOnly, temporary, persistent
+
+    var label: String {
+        switch self {
+        case .unavailable: "Unavailable"
+        case .notRequested: "Permission needed"
+        case .off: "Off"
+        case .centerOnly: "Notification Center only"
+        case .temporary: "Temporary"
+        case .persistent: "Persistent"
+        }
+    }
+}
+
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private let center: UNUserNotificationCenter?
     private let acknowledge: @MainActor (NotificationDestination) async -> Void
@@ -38,6 +53,20 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func presentationStyle() async -> DesktopNotificationStyle {
+        guard let center else { return .unavailable }
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined { return .notRequested }
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return .off }
+        guard settings.alertSetting == .enabled else { return .centerOnly }
+        switch settings.alertStyle {
+        case .none: return .centerOnly
+        case .banner: return .temporary
+        case .alert: return .persistent
+        @unknown default: return .centerOnly
+        }
+    }
+
     func deliver(_ alerts: [Alert], snapshot: Snapshot) async -> Bool {
         guard !alerts.isEmpty, let center else { return false }
         let settings = await center.notificationSettings()
@@ -54,7 +83,8 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                 case .newRequest(let item), .poke(let item):
                     let poke: Bool
                     if case .poke = alert { poke = true } else { poke = false }
-                    id = notificationID(item.id, poke: poke)
+                    id = item.id.uuidString
+                    clear(item.id)
                     let name = snapshot.name(item.requesterId)
                     content.title = poke ? "Reminder from \(name)" : "New blocker from \(name)"
                     content.body = item.description
@@ -64,6 +94,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                     if item.acknowledgedAt == nil { content.categoryIdentifier = Self.category }
                 case .hourly(let count):
                     id = "hourly"
+                    clearHourly()
                     content.title = "Blockers waiting on you"
                     content.body = "\(count) open \(count == 1 ? "request" : "requests"). Open your inbox to review."
                     content.userInfo = NotificationDestination(workspaceID: snapshot.workspaceId, recipientID: snapshot.viewerId).userInfo
@@ -77,7 +108,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func clear(_ id: UUID) {
-        let ids = [notificationID(id, poke: false), notificationID(id, poke: true)]
+        let ids = [id.uuidString, id.uuidString + ".new", id.uuidString + ".poke"]
         center?.removeDeliveredNotifications(withIdentifiers: ids)
         center?.removePendingNotificationRequests(withIdentifiers: ids)
     }
@@ -90,10 +121,6 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     func clearAll() {
         center?.removeAllDeliveredNotifications()
         center?.removeAllPendingNotificationRequests()
-    }
-
-    private func notificationID(_ id: UUID, poke: Bool) -> String {
-        id.uuidString + (poke ? ".poke" : ".new")
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

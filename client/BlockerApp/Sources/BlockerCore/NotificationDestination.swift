@@ -38,3 +38,20 @@ public struct NotificationDestination: Equatable {
             ?? snapshot.recentResolved.first { $0.id == blockerID && $0.recipientId == recipientID }
     }
 }
+
+public struct AttentionSummary: Equatable {
+    public let count: Int
+    public let destination: NotificationDestination
+    public let isOffline: Bool
+
+    public init?(snapshot: Snapshot, isOffline: Bool = false) {
+        let unanswered = snapshot.incoming.filter { $0.acknowledgedAt == nil }
+        guard !unanswered.isEmpty else { return nil }
+        count = unanswered.count
+        destination = NotificationDestination(
+            workspaceID: snapshot.workspaceId, recipientID: snapshot.viewerId,
+            blockerID: unanswered.count == 1 ? unanswered[0].id : nil
+        )
+        self.isOffline = isOffline
+    }
+}

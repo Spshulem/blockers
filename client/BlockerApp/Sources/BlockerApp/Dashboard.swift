@@ -5,6 +5,14 @@ import SwiftUI
 enum DashboardPage: String, CaseIterable, Identifiable {
     case inbox = "Inbox", team = "Team", week = "Week"
     var id: Self { self }
+
+    var icon: String {
+        switch self {
+        case .inbox: "tray"
+        case .team: "person.2"
+        case .week: "chart.bar.xaxis"
+        }
+    }
 }
 
 struct BlockerDraft {
@@ -79,21 +87,23 @@ struct Dashboard: View {
 
     var panelSize: NSSize {
         let height: CGFloat
-        if !hasSession {
-            height = 330
+        if !hasSession && (model.restoringSession || model.keychainMessage != nil) {
+            height = 220
+        } else if !hasSession {
+            height = 326
         } else if presentation.notification != nil {
-            height = 300
+            height = 332
         } else if presentation.showsSettings {
-            height = 355
+            height = 433
         } else if presentation.isComposing {
-            height = presentation.draft.recipient == nil ? 350 : 418
+            height = presentation.draft.recipient == nil ? 365 : 426
         } else if presentation.page == .inbox, let snapshot = model.snapshot,
                   snapshot.incoming.isEmpty && snapshot.outgoing.isEmpty {
-            height = snapshot.recentResolved.isEmpty ? 252 : 300
+            height = snapshot.recentResolved.isEmpty ? (snapshot.members.count == 2 ? 294 : 247) : 344
         } else {
-            height = 485
+            height = 523
         }
-        return NSSize(width: 424, height: height)
+        return NSSize(width: 416, height: height)
     }
     private var canCompose: Bool {
         (model.snapshot?.members.count ?? 0) > 1 && model.connectionError == nil
@@ -103,35 +113,35 @@ struct Dashboard: View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, PanelStyle.inset)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
-            if hasSession && isHome {
-                navigation
-                    .padding(.horizontal, PanelStyle.inset)
-                    .padding(.bottom, 10)
-            }
-            Divider()
+                .padding(.top, 13)
+                .padding(.bottom, 7)
             ScrollView {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(PanelStyle.inset)
+                    .padding(.horizontal, PanelStyle.inset)
+                    .padding(.top, 7)
+                    .padding(.bottom, 11)
             }
-            quickCapture
+            if hasSession && isHome { footer }
             if let error = model.connectionError, hasSession {
-                Divider()
                 PanelNotice(text: error, icon: "wifi.slash")
                     .padding(.horizontal, PanelStyle.inset)
-                    .padding(.top, 8)
+                    .padding(.bottom, 8)
             }
             if let feedback = model.feedback {
                 PanelNotice(text: feedback.text, icon: feedback.kind == .error ? "exclamationmark.circle" : "checkmark.circle")
                     .padding(.horizontal, PanelStyle.inset)
-                    .padding(.vertical, 8)
-            } else {
-                Spacer(minLength: 8).frame(height: 8)
+                    .padding(.bottom, 8)
             }
         }
+        .padding(.bottom, 6)
         .frame(width: panelSize.width, height: panelSize.height)
+        .background(alignment: .top) {
+            LinearGradient(colors: [PanelStyle.accent.opacity(0.065), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 158)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .controlSize(.regular)
         .onAppear { resize(panelSize) }
         .onChange(of: panelSize, perform: resize)
@@ -141,69 +151,44 @@ struct Dashboard: View {
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             if !isHome {
                 Button(action: back) {
                     Image(systemName: "chevron.left")
-                        .font(.callout.weight(.semibold))
-                        .frame(width: 21, height: 24)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .labelColor))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
                 }
+                .blockerToolbarAction()
                 .accessibilityLabel("Back")
                 .keyboardShortcut(.cancelAction)
             } else {
                 BlockerMark()
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline.weight(.semibold)).lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if let state = model.snapshot {
-                    Text(state.name(state.viewerId))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                } else {
-                    Text("Teammate dependencies")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            Text(model.snapshot?.workspaceName ?? "Blocker")
+                .font(.subheadline.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 6)
             if hasSession && isHome {
-                GlassToolbar {
-                    HStack(spacing: 6) {
-                        if let state = model.snapshot, state.isOwner, state.members.count == 1 {
-                            if presentation.page != .team {
-                                Button {
-                                    presentation.page = .team
-                                } label: {
-                                    Label("Invite", systemImage: "person.badge.plus")
-                                }
-                                .blockerPrimaryAction()
-                                .accessibilityLabel("Invite a teammate")
-                            }
-                        } else {
-                            Button(action: { begin() }) {
-                                Label(presentation.draft.hasContent ? "Resume draft" : "New blocker",
-                                      systemImage: presentation.draft.hasContent ? "square.and.pencil" : "plus")
-                            }
-                            .blockerPrimaryAction()
-                            .keyboardShortcut("n", modifiers: .command)
-                            .help("Open composer (⌘N)")
-                            .disabled(!canCompose)
-                        }
-                        Button {
-                            model.clearFeedback()
-                            presentation.showsSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color(nsColor: .labelColor))
-                                .frame(width: 30, height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .blockerToolbarAction()
-                        .accessibilityLabel("Settings")
-                        .help("Settings (⌘,)")
-                        .keyboardShortcut(",", modifiers: .command)
-                    }
+                if let state = model.snapshot {
+                    let viewer = state.name(state.viewerId)
+                    Text(viewer).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
                 }
+                Button {
+                    model.clearFeedback()
+                    presentation.showsSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(nsColor: .labelColor))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .blockerToolbarAction()
+                .accessibilityLabel("Settings")
+                .help("Settings (⌘,)")
+                .keyboardShortcut(",", modifiers: .command)
             }
             if !hasSession {
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.link)
@@ -211,20 +196,58 @@ struct Dashboard: View {
         }
     }
 
-    private var title: String {
-        if presentation.isComposing { return "New blocker" }
-        if presentation.showsSettings { return "Settings" }
-        if presentation.notification != nil { return "Blocker details" }
-        return model.snapshot?.workspaceName ?? "Blocker"
+    private var footer: some View {
+        VStack(spacing: 8) {
+            quickCapture
+            GlassToolbar {
+                HStack(spacing: 9) {
+                    HStack(spacing: 2) {
+                        ForEach(DashboardPage.allCases) { page in
+                            let selected = presentation.page == page
+                            Button {
+                                presentation.page = page
+                                model.clearFeedback()
+                            } label: {
+                                Label(page.rawValue, systemImage: page.icon)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? PanelStyle.accent : Color.primary.opacity(0.78))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 32)
+                                    .background(selected ? PanelStyle.accent.opacity(0.13) : .clear, in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    .padding(4)
+                    .blockerGlassBar()
+                    if canCompose { composeButton }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Workspace navigation")
+        }
+        .padding(.horizontal, PanelStyle.inset)
+        .padding(.top, 4)
+        .padding(.bottom, 7)
     }
 
-    private var navigation: some View {
-        Picker("Workspace view", selection: $presentation.page) {
-            ForEach(DashboardPage.allCases) { Text($0.rawValue).tag($0) }
+    private var composeButton: some View {
+        let hasDraft = presentation.draft.hasContent
+        return Button(action: { begin() }) {
+            Image(systemName: hasDraft ? "square.and.pencil" : "plus")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(PanelStyle.actionFill, in: Circle())
+                .overlay { Circle().strokeBorder(.white.opacity(0.19)).allowsHitTesting(false) }
+                .contentShape(Circle())
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .onChange(of: presentation.page) { _ in model.clearFeedback() }
+        .buttonStyle(.plain)
+        .keyboardShortcut("n", modifiers: .command)
+        .accessibilityLabel(hasDraft ? "Resume draft" : "New blocker")
+        .help(hasDraft ? "Resume draft (⌘N)" : "New blocker (⌘N)")
     }
 
     @ViewBuilder
@@ -243,12 +266,15 @@ struct Dashboard: View {
                     }
                 }
             } else if presentation.isComposing {
-                ComposerView(model: model, state: state, draft: $presentation.draft,
-                             opensSource: presentation.opensSource, sent: finishSending)
+                VStack(alignment: .leading, spacing: 16) {
+                    PageTitle(title: "New blocker")
+                    ComposerView(model: model, state: state, draft: $presentation.draft,
+                                 opensSource: presentation.opensSource, sent: finishSending)
+                }
             } else {
                 switch presentation.page {
                 case .inbox:
-                    InboxView(model: model, state: state)
+                    InboxView(model: model, state: state) { presentation.page = .team }
                 case .team:
                     TeamView(model: model, state: state) { begin(recipient: $0) }
                 case .week:
@@ -258,6 +284,17 @@ struct Dashboard: View {
         } else if hasSession {
             if model.connectionError == nil {
                 ProgressView("Opening workspace…").controlSize(.small)
+            }
+        } else if model.restoringSession || model.keychainMessage != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                PageTitle(title: model.restoringSession ? "Opening Blocker…" : "Unlock your workspace",
+                          subtitle: "Allow Blocker to access your saved session if macOS asks.")
+                if model.restoringSession {
+                    ProgressView().controlSize(.small).accessibilityLabel("Waiting for Keychain")
+                } else {
+                    Button("Try again") { model.restoreSession() }
+                        .blockerPrimaryAction()
+                }
             }
         } else {
             WelcomeView(model: model) { created in
@@ -273,11 +310,8 @@ struct Dashboard: View {
            let state = model.snapshot, state.members.count == 2,
            let teammate = state.members.first(where: { $0.id != state.viewerId }),
            presentation.draft.fitsQuickSend(to: teammate.id) {
-            Divider()
             QuickCapture(model: model, teammate: teammate, draft: $presentation.draft,
                          addSource: { begin(recipient: teammate.id, opensSource: true) }, sent: finishSending)
-                .padding(.horizontal, PanelStyle.inset)
-                .padding(.top, 8)
         }
     }
 
@@ -329,20 +363,18 @@ private struct WelcomeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            PageTitle(title: creating ? "Create a workspace" : "Join your team",
+                      subtitle: creating ? "See what your team is waiting on." : "Use the invite code your workspace owner shared.")
             Picker("Workspace setup", selection: $mode) {
                 ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
             .onChange(of: mode) { _ in
                 focused = .name
                 model.clearFeedback()
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(creating ? "Create a workspace" : "Join your team").font(.title3.weight(.semibold))
-                Text(creating ? "Give your team one place to see what’s holding up work." : "Paste the invite code your workspace owner shared.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-
             VStack(alignment: .leading, spacing: 8) {
                 TextField("Display name", text: $name).focused($focused, equals: .name)
                 if creating {
@@ -396,21 +428,65 @@ private struct SettingsView: View {
     @State private var forgetConfirmation = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeading("Attention")
-                Toggle("Show floating attention pill", isOn: $model.showPill)
-                    .toggleStyle(.switch)
-                Button("Enable notifications") { Task { await model.enableNotifications() } }
-                    .buttonStyle(.bordered)
-                    .disabled(model.requestingNotificationPermission)
-                if let message = model.notificationMessage {
+        VStack(alignment: .leading, spacing: 13) {
+            PageTitle(title: "Settings")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    settingsIcon("bell.badge")
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Mac notifications").font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 4)
+                            if let style = model.notificationStyle {
+                                Text(style.label).font(.caption2.weight(.medium))
+                                    .foregroundStyle(style == .persistent ? PanelStyle.accent : .secondary)
+                                    .padding(.horizontal, 7).padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                        }
+                        Text(model.notificationStyle == .persistent
+                             ? "Alerts stay visible until dismissed or handled."
+                             : "Choose Persistent in System Settings to keep alerts on screen.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 10) {
+                    if model.notificationStyle == .notRequested {
+                        Button("Allow notifications") { Task { await model.enableNotifications() } }
+                            .buttonStyle(.bordered)
+                            .disabled(model.requestingNotificationPermission)
+                    }
+                    Button("Open System Settings", action: openNotificationSettings)
+                        .buttonStyle(.link)
+                }
+                .padding(.leading, 34)
+                if model.notificationStyle == .off, let message = model.notificationMessage {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Divider()
+            .padding(11)
+            .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: PanelStyle.radius))
+
+            HStack(alignment: .top, spacing: 10) {
+                settingsIcon("pin")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Desktop reminder").font(.subheadline.weight(.semibold))
+                    Text("Keeps a small glass pill visible until you’ve replied.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Toggle("Desktop reminder", isOn: $model.showPill)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .padding(11)
+            .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: PanelStyle.radius))
+
             VStack(alignment: .leading, spacing: 8) {
-                SectionHeading("Quiet hours")
+                SectionHeading("Quiet hours", symbol: "moon")
                 HStack {
                     hourPicker("From", hour: $model.quietStart)
                     hourPicker("Until", hour: $model.quietEnd)
@@ -420,7 +496,6 @@ private struct SettingsView: View {
                      : "Pauses hourly summaries in this Mac’s time zone. New blockers and pokes may still alert.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Divider()
             if let message = model.keychainMessage { PanelNotice(text: message, icon: "key") }
             HStack {
                 Button("Quit Blocker") { NSApp.terminate(nil) }
@@ -435,6 +510,24 @@ private struct SettingsView: View {
             }
             .buttonStyle(.bordered)
         }
+        .task { await model.refreshNotificationStyle() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refreshNotificationStyle() }
+        }
+    }
+
+    private func settingsIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(PanelStyle.accent)
+            .frame(width: 24, height: 24)
+            .background(PanelStyle.accent.opacity(0.10), in: .rect(cornerRadius: 7))
+            .accessibilityHidden(true)
+    }
+
+    private func openNotificationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func hourPicker(_ label: String, hour: Binding<Int>) -> some View {

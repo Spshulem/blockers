@@ -67,10 +67,12 @@ final class BlockerCoreTests: XCTestCase {
         )
         XCTAssertEqual(NotificationDestination(userInfo: destination.userInfo), destination)
         XCTAssertEqual(destination.blocker(in: incoming)?.id, item.id)
+        XCTAssertEqual(AttentionSummary(snapshot: incoming)?.destination, destination)
         let otherMember = try API(base: base, token: nora.token)
         let otherSnapshot = try await otherMember.snapshot()
         XCTAssertTrue(otherSnapshot.open.contains { $0.id == item.id })
         XCTAssertNil(destination.blocker(in: otherSnapshot))
+        XCTAssertNil(AttentionSummary(snapshot: otherSnapshot))
         let wrongWorkspace = NotificationDestination(workspaceID: UUID(), recipientID: bob.userId, blockerID: item.id)
         XCTAssertNil(wrongWorkspace.blocker(in: incoming))
         let summary = NotificationDestination(workspaceID: bob.workspaceId, recipientID: bob.userId)
@@ -93,6 +95,7 @@ final class BlockerCoreTests: XCTestCase {
         var localInbox = poked
         localInbox.apply(acknowledgement)
         XCTAssertNotNil(localInbox.incoming.first?.acknowledgedAt)
+        XCTAssertNil(AttentionSummary(snapshot: localInbox))
         localInbox.apply(try XCTUnwrap(poked.open.first))
         XCTAssertEqual(localInbox.incoming.first?.acknowledgedAt, acknowledgement.acknowledgedAt)
         let sent = try await a.snapshot()
@@ -110,5 +113,17 @@ final class BlockerCoreTests: XCTestCase {
         let report = try await a.report()
         XCTAssertEqual(report.sources.first?.blocker.id, item.id)
         XCTAssertEqual(report.totals.sentAckCount, 1)
+
+        let first = try await a.send(to: bob.userId, description: "Need a review", url: "")
+        let second = try await otherMember.send(to: bob.userId, description: "Need an estimate", url: "")
+        let queued = try await b.snapshot()
+        XCTAssertEqual(AttentionSummary(snapshot: queued)?.count, 2)
+        XCTAssertEqual(AttentionSummary(snapshot: queued)?.destination, summary)
+        try await a.act(.resolve, on: first.id)
+        let remaining = try await b.snapshot()
+        XCTAssertEqual(AttentionSummary(snapshot: remaining)?.destination.blockerID, second.id)
+        try await otherMember.act(.resolve, on: second.id)
+        let clear = try await b.snapshot()
+        XCTAssertNil(AttentionSummary(snapshot: clear))
     }
 }
