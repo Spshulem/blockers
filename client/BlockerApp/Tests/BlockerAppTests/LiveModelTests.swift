@@ -6,6 +6,19 @@ import XCTest
 
 final class LiveModelTests: XCTestCase {
     @MainActor
+    func testDesktopReminderDefaultsOnAndRetainsAnExplicitOptOut() throws {
+        let suite = "local.blocker.qa." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let firstLaunch = AppModel(defaults: preferences) { nil }
+        XCTAssertTrue(firstLaunch.showPill)
+        firstLaunch.showPill = false
+
+        let nextLaunch = AppModel(defaults: preferences) { nil }
+        XCTAssertFalse(nextLaunch.showPill)
+    }
+
+    @MainActor
     func testDistinctIdentitiesSyncThroughTheNativeModel() async throws {
         guard let address = ProcessInfo.processInfo.environment["BLOCKER_TEST_URL"] else {
             throw XCTSkip("Run npm run verify:swift to start a disposable backend.")

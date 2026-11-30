@@ -54,8 +54,10 @@ bin=$(swift build "${bin_args[@]}" --show-bin-path)
 mkdir -p "$app/Contents/MacOS"
 install -m 755 "$bin/BlockerApp" "$app/Contents/MacOS/BlockerApp"
 icon="$root/dist/Blocker.icns"
-if [[ ! -s "$icon" || "$root/scripts/render-macos-icon.swift" -nt "$icon" ]]; then
-    swift "$root/scripts/render-macos-icon.swift" "$root/dist/Blocker.iconset"
+glyph="$package/Sources/BlockerApp/BlockerGlyph.swift"
+if [[ ! -s "$icon" || "$root/scripts/render-macos-icon.swift" -nt "$icon" || "$glyph" -nt "$icon" ]]; then
+    swiftc -parse-as-library "$root/scripts/render-macos-icon.swift" "$glyph" -o "$root/dist/render-blocker-icon"
+    "$root/dist/render-blocker-icon" "$root/dist/Blocker.iconset"
     iconutil -c icns "$root/dist/Blocker.iconset" -o "$icon"
 fi
 mkdir -p "$app/Contents/Resources"
@@ -86,11 +88,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+plist="$app/Contents/Info.plist"
+source_revision=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || true)
+if [[ -e "$root/.git" && "$source_revision" =~ ^[0-9a-f]{40}$ ]] &&
+   [[ -z "$(git -C "$root" status --porcelain --untracked-files=normal -- backend client scripts)" ]]; then
+    plutil -insert BlockerSourceRevision -string "$source_revision" "$plist"
+fi
+
 if [[ -n "$sparkle" ]]; then
     architectures=" $(xcrun lipo -archs "$app/Contents/MacOS/BlockerApp") "
     [[ "$architectures" == *" arm64 "* && "$architectures" == *" x86_64 "* ]] ||
         { printf 'The updater build must contain arm64 and x86_64.\n' >&2; exit 1; }
-    plist="$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string "$version" "$plist"
     plutil -replace CFBundleVersion -string "$build_number" "$plist"
     plutil -insert SUFeedURL -string "$feed" "$plist"

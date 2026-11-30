@@ -87,16 +87,18 @@ struct Dashboard: View {
 
     var panelSize: NSSize {
         let height: CGFloat
-        if !hasSession && (model.restoringSession || model.keychainMessage != nil) {
+        if presentation.showsSettings {
+            height = 433
+        } else if !hasSession && (model.restoringSession || model.keychainMessage != nil) {
             height = 220
         } else if !hasSession {
-            height = model.feedback == nil ? 332 : 385
+            height = model.feedback == nil ? 400 : 448
         } else if presentation.notification != nil {
             height = 332
-        } else if presentation.showsSettings {
-            height = 433
         } else if presentation.isComposing {
             height = presentation.draft.recipient == nil ? 365 : 426
+        } else if model.showsNotificationSetup && isHome {
+            height = 433
         } else if presentation.page == .inbox, let snapshot = model.snapshot,
                   snapshot.incoming.isEmpty && snapshot.outgoing.isEmpty {
             height = snapshot.recentResolved.isEmpty ? (snapshot.members.count == 2 ? 294 : 247) : 344
@@ -116,7 +118,12 @@ struct Dashboard: View {
                 .padding(.top, 13)
                 .padding(.bottom, 7)
             ScrollView {
-                content
+                VStack(alignment: .leading, spacing: 12) {
+                    if model.showsNotificationSetup && hasSession && isHome {
+                        notificationSetup
+                    }
+                    content
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, PanelStyle.inset)
                     .padding(.top, 7)
@@ -145,6 +152,9 @@ struct Dashboard: View {
         .controlSize(.regular)
         .onAppear { resize(panelSize) }
         .onChange(of: panelSize, perform: resize)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if model.showsNotificationSetup { Task { await model.refreshNotificationStyle() } }
+        }
         .onChange(of: model.credentials) { identity in
             if identity == nil { presentation.reset() }
         }
@@ -169,7 +179,7 @@ struct Dashboard: View {
             Text(model.snapshot?.workspaceName ?? "Blocker")
                 .font(.subheadline.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 6)
-            if hasSession && isHome {
+            if isHome {
                 if let state = model.snapshot {
                     let viewer = state.name(state.viewerId)
                     Text(viewer).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -190,10 +200,34 @@ struct Dashboard: View {
                 .help("Settings (⌘,)")
                 .keyboardShortcut(",", modifiers: .command)
             }
-            if !hasSession {
+            if !hasSession && isHome {
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.link)
             }
         }
+    }
+
+    private var notificationSetup: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top) {
+                Label("Keep alerts on screen", systemImage: "bell.badge")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    model.dismissNotificationSetup()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss notification setup")
+                .help("Dismiss")
+            }
+            Text("In System Settings, allow Blocker notifications and choose Persistent.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Notification Settings…", action: openMacNotificationSettings).buttonStyle(.link)
+        }
+        .padding(11)
+        .background(PanelStyle.accent.opacity(0.07), in: .rect(cornerRadius: PanelStyle.radius))
     }
 
     private var footer: some View {
@@ -399,6 +433,8 @@ private struct WelcomeView: View {
                 focused = creating ? .name : .code
             }
 
+            attentionDefaults
+
             HStack(alignment: .center, spacing: 10) {
                 Label(connectionHint, systemImage: creating ? "macwindow" : "network")
                     .font(.caption)
@@ -424,6 +460,30 @@ private struct WelcomeView: View {
                 .disabled(model.busy)
             }
         }
+    }
+
+    private var attentionDefaults: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "bell.badge").foregroundStyle(PanelStyle.accent).frame(width: 17)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Persistent alerts").font(.caption.weight(.semibold))
+                    Text("Choose Allow when macOS asks.").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "pin").foregroundStyle(PanelStyle.accent).frame(width: 17)
+                    .accessibilityHidden(true)
+                Text("Desktop reminder").font(.caption.weight(.semibold))
+                Spacer()
+                Toggle("Desktop reminder", isOn: $model.showPill)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: PanelStyle.radius))
     }
 
     private func field(_ title: String, hint: String, value: Binding<String>, field: Field) -> some View {
@@ -456,12 +516,12 @@ private struct WelcomeView: View {
 @MainActor
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject private var updates = AppUpdates.shared
     @State private var forgetConfirmation = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             PageTitle(title: "Settings")
+            UpdateSettings()
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     settingsIcon("bell.badge")
@@ -489,7 +549,7 @@ private struct SettingsView: View {
                             .buttonStyle(.bordered)
                             .disabled(model.requestingNotificationPermission)
                     }
-                    Button("Open System Settings", action: openNotificationSettings)
+                    Button("Open System Settings", action: openMacNotificationSettings)
                         .buttonStyle(.link)
                 }
                 .padding(.leading, 34)
@@ -528,31 +588,19 @@ private struct SettingsView: View {
                      : "Pauses hourly summaries in this Mac’s time zone. New blockers and pokes may still alert.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if updates.isAvailable {
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionHeading("Updates", symbol: "arrow.down.circle")
-                    Toggle("Check automatically", isOn: Binding(
-                        get: { updates.checksAutomatically }, set: { updates.setAutomaticChecks($0) }
-                    ))
-                    Toggle("Install automatically", isOn: Binding(
-                        get: { updates.installsAutomatically }, set: { updates.setAutomaticInstalls($0) }
-                    ))
-                    .disabled(!updates.checksAutomatically)
-                    Button("Check for Updates…", action: updates.checkNow)
-                        .disabled(!updates.canCheck)
-                }
-            }
             if let message = model.keychainMessage { PanelNotice(text: message, icon: "key") }
             HStack {
                 Button("Quit Blocker") { NSApp.terminate(nil) }
                 Spacer()
-                Button("Forget this device…", role: .destructive) { forgetConfirmation = true }
-                    .disabled(model.busy)
-                    .confirmationDialog("Forget this identity?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
-                        Button("Forget this device", role: .destructive) { model.forget() }
-                    } message: {
-                        Text("This removes the local session. You won’t be able to recover the same identity. The workspace and its requests stay on the server.")
-                    }
+                if model.credentials != nil {
+                    Button("Forget this device…", role: .destructive) { forgetConfirmation = true }
+                        .disabled(model.busy)
+                        .confirmationDialog("Forget this identity?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
+                            Button("Forget this device", role: .destructive) { model.forget() }
+                        } message: {
+                            Text("This removes the local session. You won’t be able to recover the same identity. The workspace and its requests stay on the server.")
+                        }
+                }
             }
             .buttonStyle(.bordered)
         }
@@ -571,15 +619,54 @@ private struct SettingsView: View {
             .accessibilityHidden(true)
     }
 
-    private func openNotificationSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
-        NSWorkspace.shared.open(url)
-    }
-
     private func hourPicker(_ label: String, hour: Binding<Int>) -> some View {
         Picker(label, selection: hour) {
             ForEach(0..<24) { Text(String(format: "%02d:00", $0)).tag($0) }
         }
         .fixedSize()
+    }
+}
+
+@MainActor
+private func openMacNotificationSettings() {
+    guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
+    NSWorkspace.shared.open(url)
+}
+
+@MainActor
+private struct UpdateSettings: View {
+    @ObservedObject private var updates = AppUpdates.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeading("Updates", symbol: "arrow.down.circle")
+            Text(updates.buildLabel)
+                .font(.caption).foregroundStyle(.secondary)
+            if updates.isAvailable {
+                Toggle("Check automatically", isOn: Binding(
+                    get: { updates.checksAutomatically }, set: { updates.setAutomaticChecks($0) }
+                ))
+                Toggle("Install automatically", isOn: Binding(
+                    get: { updates.installsAutomatically }, set: { updates.setAutomaticInstalls($0) }
+                ))
+                .disabled(!updates.checksAutomatically)
+            } else {
+                Text(updates.localResult ?? "Check GitHub for source changes. Local builds update by rebuilding.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button("Check for Updates…", action: updates.checkNow)
+                    .buttonStyle(.bordered)
+                    .disabled(!updates.canCheck)
+                if !updates.isAvailable {
+                    Link("Update instructions", destination: AppUpdates.instructionsURL)
+                    Link("Releases", destination: AppUpdates.releasesURL)
+                }
+            }
+            .controlSize(.small)
+        }
+        .padding(11)
+        .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: PanelStyle.radius))
     }
 }

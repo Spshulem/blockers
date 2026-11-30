@@ -1,6 +1,6 @@
 # Distributing Blocker for macOS
 
-Distribution builds check for and install signed updates with Sparkle. In Blocker, **Settings → Updates** offers **Check for Updates…** and switches for background checks and automatic installation, both on by default. A local build has no updater. Each tester starts by installing a distribution build once.
+Distribution builds check for and install signed updates with Sparkle. In Blocker, **Settings → Updates** offers **Check for Updates…** and switches for background checks and automatic installation, both on by default. A local build has a source check in the same place and [rebuild instructions](../README.md#update-a-local-build). Each tester starts by installing a distribution build once.
 
 [Spshulem/blockers](https://github.com/Spshulem/blockers) is the canonical repository for source, [downloads](https://github.com/Spshulem/blockers/releases), and the signed update feed. GitHub stores release assets; workspace data and credentials stay on the host and client Macs. There is no signed release yet.
 

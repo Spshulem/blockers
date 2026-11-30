@@ -131,14 +131,18 @@ struct BlockerMark: View {
     var size: CGFloat = 28
 
     var body: some View {
-        Image(systemName: "link")
-            .font(.system(size: size * 0.48, weight: .semibold))
-            .foregroundStyle(.white)
+        GeometryReader { geometry in
+            let bounds = CGRect(origin: .zero, size: geometry.size)
+            Path(BlockerGlyph.outline(in: bounds, flipped: true))
+                .fill(.linearGradient(colors: [.white, Color(red: 0.78, green: 0.89, blue: 1)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+            .padding(size * 0.24)
             .frame(width: size, height: size)
             .background {
                 RoundedRectangle(cornerRadius: size * 0.29)
-                    .fill(.linearGradient(colors: [Color(red: 0.44, green: 0.43, blue: 0.87),
-                                                   Color(red: 0.27, green: 0.25, blue: 0.64)],
+                    .fill(.linearGradient(colors: [Color(red: 0.32, green: 0.35, blue: 0.87),
+                                                   Color(red: 0.15, green: 0.14, blue: 0.49)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             .overlay { RoundedRectangle(cornerRadius: size * 0.29).strokeBorder(.white.opacity(0.24)) }

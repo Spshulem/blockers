@@ -21,7 +21,7 @@ BLOCKER_BUNDLE_HOST=1 ./scripts/build-macos-app.sh
 open "$PWD/dist/Blocker-Blocker.app"
 ```
 
-The first build downloads the pinned Node runtime. Teammates need only the finished app. A build from source has no automatic update feed.
+The first build downloads the pinned Node runtime. Teammates need only the finished app. A build from source can check GitHub for changes. It updates by rebuilding.
 
 ## Share a workspace over Tailscale from another network
 
@@ -43,9 +43,22 @@ From the repo root on a Mac with Xcode 15 or later and Node.js 22 or later:
 ./scripts/install-macos-app.sh
 ```
 
-The installer builds and signs `~/Applications/Blocker.app`, starts the local backend for your macOS user, and launches Blocker. Click the chain icon in the menu bar, reopen the app from Finder, or run `open "$HOME/Applications/Blocker.app"`. Choose **Create workspace** to start, or **Join workspace** if you already have an invite. There is no demo workspace in the installed app.
+The installer builds and signs `~/Applications/Blocker.app`, starts the local backend for your macOS user, and launches Blocker. Click the Blocker icon in the menu bar, reopen the app from Finder, or run `open "$HOME/Applications/Blocker.app"`. Choose **Create workspace** to start, or **Join workspace** if you already have an invite. There is no demo workspace in the installed app.
 
 The backend uses only `127.0.0.1:4317`. It runs while you’re signed in to macOS and stores the workspace at `~/Library/Application Support/Blocker/data.json`. The app itself opens on demand; leave it running to get notifications. If your shell selects an older Node, set `BLOCKER_NODE` to the absolute path of Node 22 or later when running the installer. To update, quit Blocker from its menu, then rerun the command. Updates retain the workspace data and the login in Keychain. macOS may ask you to allow the newly signed app to read that login.
+
+### Update a local build
+
+Click the Blocker icon in the menu bar, then **Settings → Updates → Check for Updates…**. If you installed from source, Blocker checks GitHub for a different revision and shows the installed revision when it’s known. It does not run or install code from GitHub automatically.
+
+If you used the host installer, choose **Quit Blocker** in Settings, then run these commands from the same checkout:
+
+```sh
+git pull --ff-only
+BLOCKER_BUNDLE_HOST=1 ./scripts/install-macos-app.sh
+```
+
+Pass the same `BLOCKER_NODE` setting you used to install if Node isn’t on your PATH. If you only built the app from source, quit, pull, and rerun the standalone build command above. Both paths keep your workspace and session. A signed release installed from GitHub will use the same **Check for Updates…** button and can update automatically.
 
 ## Run the two-user demo
 
@@ -70,10 +83,10 @@ open -n "$PWD/dist/Blocker-Bob.app"
 
 The build script makes locally signed app bundles. Use the bundles for notification testing. Each has its own bundle ID, Keychain entry, settings, and menu-bar icon. To tell them apart during setup, launch only Alice first, then launch Bob after creating the workspace. Both use `http://localhost:4317`.
 
-1. In Alice, select **Host a team**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. **Team** opens with the invite code. Click **Copy code**.
+1. In Alice, select **Host a team**, use display name **Alice** and workspace name **Demo team**, then choose Allow when macOS asks for notifications. **Team** opens with the invite code. Click **Copy code**.
 2. In Bob, choose **Join workspace**, use display name **Bob**, paste the code, and allow notifications. Bob appears in Alice’s **Team** tab.
 3. In Alice’s **Inbox**, type `Need sign-off on the release notes` in the field labeled **To Bob** and press **Return**. For a linked request, use the link button beside **To Bob** to carry the draft into the composer and add `https://example.com/tickets/42`. You can also open the full composer with **⌘N** and send with **⌘Return**. In a workspace with several teammates, the full composer opens with name search focused. Both instances update within about two seconds while connected. Open **Team** to see Alice → Bob and the reason.
-4. In Bob’s gear menu (**Settings**), turn on **Desktop reminder**. Check that it stays visible while you type in another app. Tap it to open the request. Under **Mac notifications**, open System Settings and pick the persistent alert style for Blocker if it isn’t already selected. In Alice, click **Poke** to send Bob another alert for the same request. Alice can poke again after 15 minutes.
+4. In Bob’s gear menu (**Settings**), confirm **Desktop reminder** is on. It is on by default. Check that it stays visible while you type in another app. Tap it to open the request. Under **Mac notifications**, open System Settings and pick the persistent alert style for Blocker if it isn’t already selected. In Alice, click **Poke** to send Bob another alert for the same request. Alice can poke again after 15 minutes.
 5. Click Bob’s notification body to open that specific blocker, or expand the notification and choose **Acknowledge**. The inbox and blocker detail also have an **Acknowledge** button. Alice sees the timestamp appear without refreshing. Bob’s desktop reminder disappears when no other request needs a reply.
 6. Click **Resolve** in Alice. Both counts fall and the team row disappears. **Recently resolved** shows the closed request. In either instance open **Week** and refresh to see acknowledgement time, working time, and the source request. Outside workspace work hours, the waiting contribution can be zero.
 7. In Alice’s **Team** tab, open the **…** menu under **Invite teammates** and revoke the invite code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.

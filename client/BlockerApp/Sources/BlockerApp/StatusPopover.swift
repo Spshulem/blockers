@@ -21,9 +21,7 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         popover.contentSize = dashboard.panelSize
         popover.contentViewController = NSHostingController(rootView: dashboard)
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-            image?.isTemplate = true
-            button.image = image
+            button.image = BlockerGlyph.menuImage()
             button.imagePosition = .imageLeading
             button.target = self
             button.action = #selector(toggle(_:))

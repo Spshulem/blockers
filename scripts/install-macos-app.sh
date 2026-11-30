@@ -108,4 +108,4 @@ fi
 rm -f "$new_plist"
 rmdir "$staging" 2>/dev/null || true
 if ! app_is_running; then open -g "$app"; fi
-printf 'Blocker is running from %s. Click the chain icon in the menu bar.\n' "$app"
+printf 'Blocker is running from %s. Click the Blocker icon in the menu bar.\n' "$app"

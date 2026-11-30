@@ -23,6 +23,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var feedback: Feedback?
     @Published private(set) var notificationMessage: String?
     @Published private(set) var notificationStyle: DesktopNotificationStyle?
+    @Published private(set) var showsNotificationSetup = false
     @Published private(set) var openedNotification: NotificationDestination?
     @Published private(set) var keychainMessage: String?
     @Published var showPill: Bool {
@@ -55,7 +56,7 @@ final class AppModel: ObservableObject {
          loadSession: () throws -> Credentials?) {
         self.defaults = defaults
         self.restoringSession = restoringSession
-        showPill = defaults.bool(forKey: "showPill")
+        showPill = defaults.object(forKey: "showPill") as? Bool ?? true
         quietStart = defaults.object(forKey: "quietStart") as? Int ?? 18
         quietEnd = defaults.object(forKey: "quietEnd") as? Int ?? 8
         do {
@@ -143,7 +144,7 @@ final class AppModel: ObservableObject {
             inviteCode = result.inviteCode
             requestingNotificationPermission = true
             start()
-            Task { await finishNotificationPermissionRequest() }
+            Task { await finishNotificationPermissionRequest(onboarding: true) }
         } catch {
             let invite = creating ? nil : WorkspaceInvite(text: code)
             if invite?.localAddress != nil, let failure = error as? URLError {
@@ -176,6 +177,7 @@ final class AppModel: ObservableObject {
         credentials = nil
         snapshot = nil
         openedNotification = nil
+        showsNotificationSetup = false
         report = nil
         reportLoading = false
         inviteCode = nil
@@ -192,15 +194,21 @@ final class AppModel: ObservableObject {
         await finishNotificationPermissionRequest()
     }
 
-    private func finishNotificationPermissionRequest() async {
+    private func finishNotificationPermissionRequest(onboarding: Bool = false) async {
         notificationMessage = await notifications.requestPermission()
         await refreshNotificationStyle()
         requestingNotificationPermission = false
+        if onboarding, credentials != nil, let style = notificationStyle {
+            showsNotificationSetup = [.off, .centerOnly, .temporary].contains(style)
+        }
     }
+
+    func dismissNotificationSetup() { showsNotificationSetup = false }
 
     func refreshNotificationStyle() async {
         let style = await notifications.presentationStyle()
         if notificationStyle != style { notificationStyle = style }
+        if style == .persistent { dismissNotificationSetup() }
     }
 
     func send(to recipient: UUID, description: String, url: String) async -> Bool {
