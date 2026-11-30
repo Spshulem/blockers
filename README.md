@@ -6,6 +6,23 @@ Blocker is a native macOS menu bar app for tracking what teammates are waiting o
 
 No signed installer is available yet. To try a build from source, follow the steps below.
 
+## Join an existing workspace
+
+**Have Blocker?** Open it, choose **Join a team**, paste the full invite code from your teammate, enter your name, and click **Join workspace**. Stay on their Wi-Fi or Ethernet network for a local invite, or connect to the same Tailscale network for a Tailscale invite. You don’t need to start a server. If macOS asks for Local Network access, choose **Allow**.
+
+**Need Blocker?** Check [GitHub Releases](https://github.com/Spshulem/blockers/releases) for the signed Mac app. There’s no signed download yet. If you have Xcode and want to try it now, build just the guest app in Terminal:
+
+```sh
+git clone https://github.com/Spshulem/blockers.git
+cd blockers
+./scripts/build-macos-app.sh
+open "$PWD/dist/Blocker-Blocker.app"
+```
+
+After opening the app, click the Blocker icon in the menu bar and use **Join a team**. This guest build doesn’t need Node. Ask the host for a fresh code if yours has expired.
+
+**Inviting someone?** In Blocker, open **Team → Invite teammates**. Use **Copy code** for someone on your Tailscale network. For someone on the same Wi-Fi or Ethernet, choose **Share and copy invite**; if Tailscale sharing is already configured, choose **… → Share and copy local invite**. If Blocker offers **Rotate and copy**, it replaces the old code without signing out anyone who has already joined. Send the entire code privately, together with a link to this section.
+
 ## Start or join on the same network
 
 1. Open Blocker. On the first Mac, select **Host a team**, enter your name and a workspace name, then choose **Create workspace**.
