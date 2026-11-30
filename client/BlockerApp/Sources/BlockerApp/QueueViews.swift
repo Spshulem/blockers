@@ -202,6 +202,7 @@ struct TeamView: View {
         let expiry = state.inviteExpiresAt.flatMap { $0 > Date() ? $0 : nil }
         let active = expiry != nil
         let code = active ? model.inviteCode : nil
+        let shared = state.tailnetHost != nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label("Invite teammates", systemImage: "person.badge.plus")
@@ -221,7 +222,11 @@ struct TeamView: View {
             }
             if let code {
                 HStack {
-                    Text(code).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    if shared {
+                        Text("Tailscale invite ready").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(code).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    }
                     Spacer(minLength: 6)
                     Button {
                         model.copyInvite()
@@ -245,6 +250,10 @@ struct TeamView: View {
             }
             if let expiry {
                 Text("Expires \(expiry.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if shared {
+                Text("Anyone with this code who can reach your Mac on Tailscale can join.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

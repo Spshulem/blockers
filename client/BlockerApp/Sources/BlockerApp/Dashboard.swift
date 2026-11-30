@@ -364,7 +364,7 @@ private struct WelcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageTitle(title: creating ? "Create a workspace" : "Join your team",
-                      subtitle: creating ? "See what your team is waiting on." : "Use the invite code your workspace owner shared.")
+                      subtitle: creating ? "See what your team is waiting on." : "Paste the full invite code from your teammate.")
             Picker("Workspace setup", selection: $mode) {
                 ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -394,12 +394,18 @@ private struct WelcomeView: View {
             }
 
             HStack {
-                DisclosureGroup("Server connection", isExpanded: $showsConnection) {
-                    TextField("Server URL", text: $server)
-                        .textFieldStyle(.roundedBorder)
-                        .padding(.top, 4)
+                if creating || WorkspaceInvite(text: code)?.tailnetHost == nil {
+                    DisclosureGroup("Server connection", isExpanded: $showsConnection) {
+                        TextField("Server URL", text: $server)
+                            .textFieldStyle(.roundedBorder)
+                            .padding(.top, 4)
+                    }
+                    .font(.caption)
+                } else {
+                    Label("Connects over Tailscale", systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
                 }
-                .font(.caption)
                 Button(action: submit) {
                     Label(creating ? "Create workspace" : "Join workspace", systemImage: "arrow.right")
                 }

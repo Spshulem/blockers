@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,17 +20,24 @@ async function start(t, options = {}) {
   t.after(close);
   const base = 'http://127.0.0.1:' + server.address().port;
   const call = async (method, path, { token, body, status = 200, headers = {} } = {}) => {
-    const response = await fetch(base + '/api' + path, {
-      method, headers: {
+    const bytes = body === undefined ? undefined : JSON.stringify(body);
+    const { actual, retryAfter, data } = await new Promise((resolve, reject) => {
+      const req = request(base + '/api' + path, { method, headers: {
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...headers,
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      } }, async (response) => {
+        try {
+          let raw = '';
+          for await (const chunk of response.setEncoding('utf8')) raw += chunk;
+          resolve({ actual: response.statusCode, retryAfter: response.headers['retry-after'], data: JSON.parse(raw) });
+        } catch (error) { reject(error); }
+      });
+      req.on('error', reject);
+      req.end(bytes);
     });
-    const data = await response.json();
-    assert.equal(response.status, status, JSON.stringify(data));
-    if (status === 429) assert.ok(Number(response.headers.get('retry-after')) > 0);
+    assert.equal(actual, status, JSON.stringify(data));
+    if (status === 429) assert.ok(Number(retryAfter) > 0);
     return data;
   };
   const create = (name, zone = 'America/New_York') => call('POST', '/workspaces', {
@@ -41,6 +49,39 @@ async function start(t, options = {}) {
     call(method, path, { ...options, token });
   return { close, call, create, joinTeam, as };
 }
+
+test('Tailscale guests must use the configured HTTPS proxy and a workspace invite', async (t) => {
+  const host = 'desk.tail-example.ts.net';
+  const { call, create, as } = await start(t, { tailnetHost: host });
+  const owner = await create('Owner');
+  const forwarded = { Host: host + ':8443', 'X-Forwarded-Host': host + ':8443', 'X-Forwarded-Proto': 'https' };
+  assert.equal((await as(owner)('GET', '/snapshot')).tailnetHost, host);
+  await call('GET', '/health', { headers: { Host: host + ':8443' }, status: 403 });
+  await call('GET', '/health', { headers: { ...forwarded, 'X-Forwarded-Proto': 'http' }, status: 403 });
+  await call('GET', '/health', { headers: { ...forwarded, Host: 'unconfigured.tail-example.ts.net:8443' }, status: 403 });
+  await call('GET', '/health', { headers: { ...forwarded, Host: 'localhost:4317' }, status: 403 });
+  await call('GET', '/health', { headers: { ...forwarded, Origin: 'https://example.com' }, status: 403 });
+  await call('GET', '/health', { headers: { ...forwarded, 'Tailscale-Funnel-Request': '?1' }, status: 403 });
+  await call('POST', '/workspaces', { headers: forwarded, body: {}, status: 403 });
+  await call('GET', '/health', { headers: forwarded });
+  await call('GET', '/snapshot', { headers: forwarded, token: owner.inviteCode, status: 401 });
+  await call('POST', '/join', { headers: forwarded, body: { displayName: 'No invite', code: 'invalid' }, status: 404 });
+  const guest = await call('POST', '/join', {
+    headers: forwarded, body: { displayName: 'Guest', code: owner.inviteCode }, status: 201,
+  });
+  assert.equal(guest.workspaceId, owner.workspaceId);
+  assert.equal((await as(guest)('GET', '/snapshot', { headers: forwarded })).tailnetHost, undefined);
+  const request = await as(owner)('POST', '/blockers', {
+    body: { recipientId: guest.userId, description: 'Review the beta' }, status: 201,
+  });
+  assert.equal((await as(guest)('GET', '/snapshot', { headers: forwarded })).open[0].id, request.id);
+  await as(guest)('POST', '/blockers/' + request.id + '/acknowledge', { headers: forwarded, body: {} });
+  await as(owner)('DELETE', '/invite');
+  await call('POST', '/join', {
+    headers: forwarded, body: { displayName: 'Late guest', code: owner.inviteCode }, status: 404,
+  });
+  await as(guest)('GET', '/snapshot', { headers: forwarded });
+});
 
 test('distinct HTTP clients share send, poke, acknowledge and resolve; workspace and roles stay isolated', async (t) => {
   let now = ts('2026-11-06T20:00:00Z'); // Friday 15:00 New York

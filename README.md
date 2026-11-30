@@ -2,7 +2,19 @@
 
 Blocker is a standalone macOS menu-bar app for tracking what teammates are waiting on. It pairs a native SwiftUI/AppKit client with a dependency-free, loopback-only Node server. There are no accounts with outside services.
 
-Blocker is currently client/server. One reachable Mac can run the shared backend for an entire workspace, using the local tunnel below. GitHub can serve app downloads and updates separately; it does not run the workspace. See [distribution and app updates](docs/distribution.md) and [connection options](docs/architecture.md#who-needs-to-be-online).
+One teammate’s Mac can host the workspace on Tailscale. Everyone else can join from the app with one code and their name; only the host runs a backend. GitHub can serve app downloads and updates separately. See [distribution and app updates](docs/distribution.md) and [connection options](docs/architecture.md#who-needs-to-be-online).
+
+## Share a workspace on Tailscale
+
+On **one Mac** running the installed Blocker backend, connect Tailscale. The tailnet needs MagicDNS and HTTPS certificates enabled, and its access rules need to let the teammates reach this Mac on TCP 8443. Then run:
+
+```sh
+./scripts/share-over-tailscale.sh enable
+```
+
+Keep that Mac awake, connected, and signed in. In Blocker, open **Team → Copy code**. The copied code now includes the host; send the entire string. If the app only shows **Rotate and copy**, that creates a fresh code and revokes the old one. Existing sessions stay intact.
+
+On a **teammate’s Mac**, install/open Blocker and connect to the same tailnet. In Blocker, choose **Join**, enter a display name and paste the full code. No Node, backend, SSH account, or manual URL is needed on the guest. Being on Tailscale gives network reachability; Blocker only adds someone to the workspace after they present an active code. On the host, `./scripts/share-over-tailscale.sh disable` removes Blocker’s Serve route and restores local-only access. Tailscale never uses public Funnel for this setup.
 
 ## Install and launch on your Mac
 
@@ -47,7 +59,7 @@ The build script makes locally signed app bundles. Use the bundles for notificat
 6. Click **Resolve** in Alice. Both counts fall and the team row disappears. **Recently resolved** shows the closed request. In either instance open **Week** and refresh to see acknowledgement time, working time, and the source request. Outside workspace work hours, the waiting contribution can be zero.
 7. In Alice’s **Team** tab, open the **…** menu under **Invite teammates** and revoke the invite code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.
 
-For two physical Macs, run one bundle on each Mac. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
+Use the Tailscale instructions above for two Macs. An SSH tunnel is also available if Tailscale isn’t set up. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
 
 ```sh
 ssh -N -L 4317:127.0.0.1:4317 USER@HOST

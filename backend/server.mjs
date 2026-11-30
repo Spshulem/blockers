@@ -10,6 +10,8 @@ const POKE_COOLDOWN = 15 * MINUTE;
 const MAX_BODY = 8192;
 const tokenPattern = /^[a-zA-Z0-9_-]{43}$/;
 const codePattern = /^[a-zA-Z0-9_-]{22}$/;
+const tailnetHostPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/;
+const tailnetPort = 8443;
 const idPattern = /^[0-9a-f-]{36}$/;
 const digest = (secret) => createHash('sha256').update(secret).digest('hex');
 const secret = (size) => randomBytes(size).toString('base64url');
@@ -155,13 +157,14 @@ function addMember(workspace, displayName) {
 
 const participant = (blocker, userId) => blocker.requesterId === userId || blocker.recipientId === userId;
 
-function snapshot(workspace, userId, now) {
+function snapshot(workspace, userId, now, tailnetHost) {
   const owner = workspace.ownerId === userId;
   const ordered = workspace.blockers.toReversed();
   return {
     viewerId: userId, workspaceId: workspace.id, workspaceName: workspace.name, timeZone: workspace.timeZone,
     isOwner: owner,
     inviteExpiresAt: owner && workspace.invite?.expiresAt > now ? workspace.invite.expiresAt : null,
+    ...(owner && tailnetHost ? { tailnetHost } : {}),
     members: workspace.members.map(({ id, name }) => ({ id, name })),
     open: ordered.filter((item) => item.resolvedAt === null).map((item) => participant(item, userId)
       ? item : { ...item, url: null, lastPokedAt: null }),
@@ -170,7 +173,11 @@ function snapshot(workspace, userId, now) {
   };
 }
 
-export function createServer({ dataFile, clock = Date.now } = {}) {
+export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
+  if (tailnetHost !== undefined && !tailnetHostPattern.test(tailnetHost)) {
+    throw new Error('BLOCKER_TAILNET_HOST must be a lowercase Tailscale Serve DNS name without a port.');
+  }
+  const tailnetAuthority = tailnetHost && tailnetHost + ':' + tailnetPort;
   let state = load(dataFile);
   const limit = limiter();
 
@@ -196,9 +203,14 @@ export function createServer({ dataFile, clock = Date.now } = {}) {
 
   return httpServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     try {
-      if (!/^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/i.test(req.headers.host ?? '')
-          || req.headers.origin !== undefined) {
-        fail(403, 'Connect directly to the local Blocker server.');
+      const host = req.headers.host?.toLowerCase();
+      const proxied = tailnetAuthority && host === tailnetAuthority
+        && req.headers['x-forwarded-host']?.toLowerCase() === tailnetAuthority
+        && req.headers['x-forwarded-proto'] === 'https';
+      const local = /^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/i.test(host ?? '')
+        && req.headers['x-forwarded-host'] === undefined && req.headers['x-forwarded-proto'] === undefined;
+      if ((!local && !proxied) || req.headers.origin !== undefined || req.headers['tailscale-funnel-request'] !== undefined) {
+        fail(403, 'Connect to Blocker locally or through its configured Tailscale Serve address.');
       }
       const path = req.url;
       const method = req.method;
@@ -207,6 +219,7 @@ export function createServer({ dataFile, clock = Date.now } = {}) {
       if (method === 'GET' && path === '/api/health') return reply(res, 200, { ok: true });
 
       if (method === 'POST' && path === '/api/workspaces') {
+        if (!local) fail(403, 'Create workspaces on the host Mac.');
         limit('create:' + ip, 8, 10 * MINUTE, now);
         const body = await readBody(req);
         const result = mutate((draft) => {
@@ -243,7 +256,7 @@ export function createServer({ dataFile, clock = Date.now } = {}) {
       if (method === 'GET') {
         limit('read:' + userId, 120, MINUTE, now);
         const workspace = state.workspaces.find(({ id }) => id === workspaceId);
-        if (path === '/api/snapshot') return reply(res, 200, snapshot(workspace, userId, now));
+        if (path === '/api/snapshot') return reply(res, 200, snapshot(workspace, userId, now, tailnetHost));
         if (path === '/api/report') return reply(res, 200, weeklyReport(workspace, userId, now));
         fail(404, 'Unknown endpoint.');
       }
@@ -318,7 +331,8 @@ export function createServer({ dataFile, clock = Date.now } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.BLOCKER_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid BLOCKER_PORT.');
-  createServer({ dataFile: process.env.BLOCKER_DATA_FILE }).listen(port, '127.0.0.1', () => {
-    console.log('Blocker is listening at http://localhost:' + port);
-  });
+  createServer({ dataFile: process.env.BLOCKER_DATA_FILE, tailnetHost: process.env.BLOCKER_TAILNET_HOST })
+    .listen(port, '127.0.0.1', () => {
+      console.log('Blocker is listening at http://localhost:' + port);
+    });
 }

@@ -2,7 +2,7 @@
 
 The [source repository](https://github.com/Spshulem/blockers) is private. Distribution builds check for and install signed updates with Sparkle. In Blocker, **Settings → Updates** offers **Check for Updates…** and switches for background checks and automatic installation, both on by default. A local build has no updater. Each tester starts by installing a distribution build once.
 
-Keep the source private and publish a separate, public GitHub repository for downloads and the appcast (for example, `Spshulem/blocker-downloads`). If the source is intentionally made public instead, that repository can serve both purposes. A public release lets anyone with the link download the binary. GitHub receives release files and update requests, never workspace data. A private GitHub Release needs authentication; do not put a GitHub token in the app or its feed.
+The public [downloads repository](https://github.com/Spshulem/blocker-downloads) is separate from the source and is reserved for installers and the appcast. Once a signed release is published, anyone with the link can download the binary. GitHub receives release files and update requests, never workspace data. A private GitHub Release needs authentication; do not put a GitHub token in the app or its feed.
 
 ## Prepare a release
 
@@ -27,7 +27,7 @@ export BLOCKER_NOTARY_PROFILE='BlockerNotary'
 
 Use a higher numeric build number for each release; Sparkle compares that number. Keep the bundle ID and public feed URL stable. The script stages a universal app ZIP and signed `appcast.xml` in a fresh `dist/release-*/release-assets/` directory. It calls Apple for notarization, but does not push tags, upload to GitHub, or publish.
 
-To stage the first GitHub release for review, initialize the chosen download repository with a README, then run:
+To stage the first GitHub release for review, run:
 
 ```sh
 gh release create v0.2.0 /path/to/release-assets/Blocker-0.2.0.zip /path/to/release-assets/appcast.xml \
@@ -40,4 +40,4 @@ Run `./scripts/verify-macos-updates.sh` to verify with a temporary key and loopb
 
 ## What to share with a tester
 
-Share the ZIP link and the workspace joining instructions separately. Access to the download does not grant access to a workspace. App updates only replace the app bundle. The backend, its data file, and the session in Keychain are separate. Existing locally signed installations may ask for Keychain access when switching to the Developer ID build.
+Share the ZIP link and the full invite code separately. On the same tailnet, the guest can install Blocker and paste the code without setting up a backend. Access to a download or the tailnet does not grant access to a workspace. App updates only replace the app bundle. The host backend, its data file, and the session in Keychain are separate. Existing locally signed installations may ask for Keychain access when switching to the Developer ID build.

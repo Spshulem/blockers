@@ -107,13 +107,19 @@ final class AppModel: ObservableObject {
         clearFeedback()
         defer { busy = false }
         do {
-            let api = try API(base: server)
+            let invite = creating ? nil : WorkspaceInvite(text: code)
+            if !creating && invite == nil {
+                showFeedback(.error, "Paste the complete workspace invite code.")
+                return
+            }
+            let endpoint = invite?.serverURL ?? server
+            let api = try API(base: endpoint)
             let zone = TimeZone.current.identifier
             let workspaceZone = TimeZone.knownTimeZoneIdentifiers.contains(zone) ? zone : "UTC"
             let result = creating
                 ? try await api.create(workspace: workspace, name: name, timeZone: workspaceZone)
-                : try await api.join(name: name, code: code)
-            let session = Credentials(server: server, token: result.token,
+                : try await api.join(name: name, code: invite?.code ?? "")
+            let session = Credentials(server: endpoint, token: result.token,
                                       workspaceId: result.workspaceId, userId: result.userId)
             do {
                 try session.save()
@@ -127,7 +133,12 @@ final class AppModel: ObservableObject {
             start()
             Task { await finishNotificationPermissionRequest() }
         } catch {
-            showFeedback(.error, display(error))
+            let tailnetJoin = !creating && WorkspaceInvite(text: code)?.tailnetHost != nil
+            if tailnetJoin, error is URLError {
+                showFeedback(.error, "Can’t reach the host. Check that Tailscale is connected and the host Mac is awake.")
+            } else {
+                showFeedback(.error, display(error))
+            }
         }
     }
 
@@ -192,7 +203,8 @@ final class AppModel: ObservableObject {
 
     func copyInvite() {
         guard let code = inviteCode, let expiry = snapshot?.inviteExpiresAt, expiry > Date() else { return }
-        if copyToPasteboard(code) { showFeedback(.success, "Invite code copied.") }
+        guard let invite = WorkspaceInvite(code: code, tailnetHost: snapshot?.tailnetHost) else { return }
+        if copyToPasteboard(invite.text) { showFeedback(.success, "Invite code copied.") }
     }
 
     func rotateAndCopyInvite() async {

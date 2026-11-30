@@ -65,6 +65,10 @@ plutil -insert ProgramArguments.1 -string "$state/server.mjs" "$new_plist"
 plutil -insert EnvironmentVariables -dictionary "$new_plist"
 plutil -insert EnvironmentVariables.BLOCKER_DATA_FILE -string "$state/data.json" "$new_plist"
 plutil -insert EnvironmentVariables.BLOCKER_PORT -string 4317 "$new_plist"
+if [[ -f "$state/tailnet-host" ]]; then
+    tailnet_host=$(cat "$state/tailnet-host")
+    plutil -insert EnvironmentVariables.BLOCKER_TAILNET_HOST -string "$tailnet_host" "$new_plist"
+fi
 plutil -insert RunAtLoad -bool YES "$new_plist"
 plutil -insert KeepAlive -bool YES "$new_plist"
 plutil -insert StandardErrorPath -string "$state/backend-error.log" "$new_plist"

@@ -40,16 +40,18 @@ public struct API {
 
     public init(base: String, token: String? = nil) throws {
         guard let parts = URLComponents(string: base.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme?.lowercased() == "http",
-              let host = parts.host?.lowercased(), ["localhost", "127.0.0.1"].contains(host),
+              let scheme = parts.scheme?.lowercased(),
+              let host = parts.host?.lowercased(),
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               parts.path.isEmpty || parts.path == "/",
-              let port = parts.port, (1...65535).contains(port)
+              let port = parts.port, (1...65535).contains(port),
+              (scheme == "http" && ["localhost", "127.0.0.1"].contains(host))
+                  || (scheme == "https" && port == WorkspaceInvite.tailnetPort && WorkspaceInvite.isTailnetHost(host))
         else {
-            throw APIError(status: 0, message: "Enter a local server URL, such as http://localhost:4317.", retryAfter: nil)
+            throw APIError(status: 0, message: "Use a local server URL or paste the full Tailscale invite code.", retryAfter: nil)
         }
         var verified = URLComponents()
-        verified.scheme = "http"
+        verified.scheme = scheme
         verified.host = host
         verified.port = port
         guard let url = verified.url else { throw URLError(.badURL) }

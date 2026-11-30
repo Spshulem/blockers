@@ -45,6 +45,7 @@ public struct Snapshot: Decodable, Equatable {
     public let timeZone: String
     public let isOwner: Bool
     public private(set) var inviteExpiresAt: Date?
+    public let tailnetHost: String?
     public let members: [Member]
     public private(set) var open: [Blocker]
     public private(set) var recentResolved: [Blocker]

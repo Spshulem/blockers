@@ -2,6 +2,25 @@ import XCTest
 @testable import BlockerCore
 
 final class BlockerCoreTests: XCTestCase {
+    func testWorkspaceInviteRoutesOnlyToATailscaleHTTPSHost() throws {
+        let secret = "Abcd-efgh_1234567HIJKL"
+        let host = "host.example-tail.ts.net"
+        let invite = try XCTUnwrap(WorkspaceInvite(text: "  \(host.uppercased())#\(secret)\n"))
+        XCTAssertEqual(invite.text, "\(host)#\(secret)")
+        XCTAssertEqual(invite.code, secret)
+        XCTAssertEqual(invite.serverURL, "https://\(host):8443")
+        XCTAssertNoThrow(try API(base: XCTUnwrap(invite.serverURL)))
+        XCTAssertNil(WorkspaceInvite(text: secret)?.serverURL)
+        for input in ["evil.test", "\(host)@evil.test", "https://\(host)", "\(host):443",
+                      "\(host)/a", "-host.example-tail.ts.net", "host..ts.net", "a.b.\(host)", "\(host)."] {
+            XCTAssertNil(WorkspaceInvite(text: "\(input)#\(secret)"))
+        }
+        for url in ["http://\(host):8443", "https://\(host):443", "https://evil.test:8443",
+                    "https://user@\(host):8443", "https://\(host):8443/path"] {
+            XCTAssertThrowsError(try API(base: url))
+        }
+    }
+
     func testHourlyReminderRespectsWorkspaceHoursAndQuietHoursAcrossMidnight() throws {
         func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
         let zone = TimeZone(identifier: "America/Los_Angeles")!
