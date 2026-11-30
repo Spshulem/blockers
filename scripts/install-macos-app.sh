@@ -43,7 +43,8 @@ fi
 "$root/scripts/build-macos-app.sh"
 release="$root/dist/Blocker-Blocker.app"
 same_app=false
-if cmp -s "$release/Contents/_CodeSignature/CodeResources" "$app/Contents/_CodeSignature/CodeResources" &&
+if cmp -s "$release/Contents/Info.plist" "$app/Contents/Info.plist" &&
+   cmp -s "$release/Contents/_CodeSignature/CodeResources" "$app/Contents/_CodeSignature/CodeResources" &&
    cmp -s "$release/Contents/MacOS/BlockerApp" "$app/Contents/MacOS/BlockerApp"; then
     codesign --verify --strict "$app"
     same_app=true

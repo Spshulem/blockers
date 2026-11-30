@@ -88,7 +88,7 @@ struct Dashboard: View {
     var panelSize: NSSize {
         let height: CGFloat
         if presentation.showsSettings {
-            height = 433
+            height = 480
         } else if !hasSession && (model.restoringSession || model.keychainMessage != nil) {
             height = 220
         } else if !hasSession {
@@ -666,6 +666,7 @@ private struct UpdateSettings: View {
             }
             .controlSize(.small)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(11)
         .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: PanelStyle.radius))
     }

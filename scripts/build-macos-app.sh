@@ -56,6 +56,7 @@ install -m 755 "$bin/BlockerApp" "$app/Contents/MacOS/BlockerApp"
 icon="$root/dist/Blocker.icns"
 glyph="$package/Sources/BlockerApp/BlockerGlyph.swift"
 if [[ ! -s "$icon" || "$root/scripts/render-macos-icon.swift" -nt "$icon" || "$glyph" -nt "$icon" ]]; then
+    mkdir -p "$root/dist"
     swiftc -parse-as-library "$root/scripts/render-macos-icon.swift" "$glyph" -o "$root/dist/render-blocker-icon"
     "$root/dist/render-blocker-icon" "$root/dist/Blocker.iconset"
     iconutil -c icns "$root/dist/Blocker.iconset" -o "$icon"
