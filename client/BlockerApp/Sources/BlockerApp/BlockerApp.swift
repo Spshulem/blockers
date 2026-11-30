@@ -14,6 +14,15 @@ final class BlockerDelegate: NSObject, NSApplicationDelegate {
         statusPopover = StatusPopover(model: model)
         model.restoreSession()
         _ = AppUpdates.shared
+        let defaults = UserDefaults.standard
+        if model.includesHost && !defaults.bool(forKey: "hasOpenedWelcome") {
+            defaults.set(true, forKey: "hasOpenedWelcome")
+            DispatchQueue.main.async { [weak self] in self?.statusPopover?.show() }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.stopHosting()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

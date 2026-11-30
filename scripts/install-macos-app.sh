@@ -65,6 +65,7 @@ plutil -insert ProgramArguments.1 -string "$state/server.mjs" "$new_plist"
 plutil -insert EnvironmentVariables -dictionary "$new_plist"
 plutil -insert EnvironmentVariables.BLOCKER_DATA_FILE -string "$state/data.json" "$new_plist"
 plutil -insert EnvironmentVariables.BLOCKER_PORT -string 4317 "$new_plist"
+plutil -insert EnvironmentVariables.BLOCKER_MANAGED_DIRECTORY -string "$state" "$new_plist"
 if [[ -f "$state/tailnet-host" ]]; then
     tailnet_host=$(cat "$state/tailnet-host")
     plutil -insert EnvironmentVariables.BLOCKER_TAILNET_HOST -string "$tailnet_host" "$new_plist"
@@ -80,9 +81,10 @@ fi
 
 if ! $active || ! cmp -s "$new_plist" "$plist" ||
    ! cmp -s "$root/backend/server.mjs" "$state/server.mjs" ||
-   ! cmp -s "$root/backend/report.mjs" "$state/report.mjs"; then
+   ! cmp -s "$root/backend/report.mjs" "$state/report.mjs" ||
+   ! cmp -s "$root/backend/lan.mjs" "$state/lan.mjs"; then
     if $active; then launchctl bootout "$service"; fi
-    install -m 600 "$root/backend/server.mjs" "$root/backend/report.mjs" "$state/"
+    install -m 600 "$root/backend/"{server,report,lan}.mjs "$state/"
     mv "$new_plist" "$plist"
     launchctl bootstrap "$domain" "$plist"
 fi

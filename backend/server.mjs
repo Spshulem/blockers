@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as httpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { weeklyReport } from './report.mjs';
+import { macLAN, openLAN, privateIPv4 } from './lan.mjs';
 
 const MINUTE = 60_000;
 const INVITE_LIFETIME = 24 * 60 * MINUTE;
@@ -157,7 +158,7 @@ function addMember(workspace, displayName) {
 
 const participant = (blocker, userId) => blocker.requesterId === userId || blocker.recipientId === userId;
 
-function snapshot(workspace, userId, now, tailnetHost) {
+function snapshot(workspace, userId, now, tailnetHost, localShare) {
   const owner = workspace.ownerId === userId;
   const ordered = workspace.blockers.toReversed();
   return {
@@ -165,6 +166,7 @@ function snapshot(workspace, userId, now, tailnetHost) {
     isOwner: owner,
     inviteExpiresAt: owner && workspace.invite?.expiresAt > now ? workspace.invite.expiresAt : null,
     ...(owner && tailnetHost ? { tailnetHost } : {}),
+    ...(owner && localShare ? { localShare } : {}),
     members: workspace.members.map(({ id, name }) => ({ id, name })),
     open: ordered.filter((item) => item.resolvedAt === null).map((item) => participant(item, userId)
       ? item : { ...item, url: null, lastPokedAt: null }),
@@ -173,13 +175,24 @@ function snapshot(workspace, userId, now, tailnetHost) {
   };
 }
 
-export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
+export function createServer({ dataFile, clock = Date.now, tailnetHost, lan } = {}) {
   if (tailnetHost !== undefined && !tailnetHostPattern.test(tailnetHost)) {
     throw new Error('BLOCKER_TAILNET_HOST must be a lowercase Tailscale Serve DNS name without a port.');
   }
   const tailnetAuthority = tailnetHost && tailnetHost + ':' + tailnetPort;
   let state = load(dataFile);
   const limit = limiter();
+  let lanListener;
+  let openingLAN;
+
+  function startSharing() {
+    if (!openingLAN) {
+      openingLAN = openLAN(lan, (req, res) => route(req, res, true))
+        .then((listener) => { lanListener = listener; return listener; })
+        .finally(() => { openingLAN = undefined; });
+    }
+    return openingLAN;
+  }
 
   function authenticate(req) {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
@@ -201,16 +214,20 @@ export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
     return result;
   }
 
-  return httpServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
+  async function route(req, res, fromLAN = false) {
     try {
       const host = req.headers.host?.toLowerCase();
-      const proxied = tailnetAuthority && host === tailnetAuthority
+      const proxied = !fromLAN && tailnetAuthority && host === tailnetAuthority
         && req.headers['x-forwarded-host']?.toLowerCase() === tailnetAuthority
         && req.headers['x-forwarded-proto'] === 'https';
-      const local = /^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/i.test(host ?? '')
+      const local = !fromLAN && /^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/i.test(host ?? '')
         && req.headers['x-forwarded-host'] === undefined && req.headers['x-forwarded-proto'] === undefined;
-      if ((!local && !proxied) || req.headers.origin !== undefined || req.headers['tailscale-funnel-request'] !== undefined) {
-        fail(403, 'Connect to Blocker locally or through its configured Tailscale Serve address.');
+      const shared = fromLAN && lanListener && state.lanWorkspaceId
+        && req.socket.encrypted && host === lanListener.authority
+        && (privateIPv4(req.socket.remoteAddress) || (req.socket.localAddress === '127.0.0.1' && req.socket.remoteAddress === '127.0.0.1'))
+        && req.headers['x-forwarded-host'] === undefined && req.headers['x-forwarded-proto'] === undefined;
+      if ((!local && !proxied && !shared) || req.headers.origin !== undefined || req.headers['tailscale-funnel-request'] !== undefined) {
+        fail(403, 'Use the address in the Blocker invite code.');
       }
       const path = req.url;
       const method = req.method;
@@ -245,7 +262,7 @@ export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
         const hash = digest(code);
         const session = mutate((draft) => {
           const workspace = draft.workspaces.find((item) => item.invite?.hash === hash && item.invite.expiresAt > now);
-          if (!workspace) fail(404, 'Invalid or expired pairing code.');
+          if (!workspace || (fromLAN && workspace.id !== draft.lanWorkspaceId)) fail(404, 'Invalid or expired pairing code.');
           return addMember(workspace, body.displayName);
         });
         return reply(res, 201, session);
@@ -253,17 +270,47 @@ export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
 
       limit('api:' + ip, 2400, MINUTE, now);
       const { userId, workspaceId } = authenticate(req);
+      if (fromLAN && workspaceId !== state.lanWorkspaceId) fail(401, 'A valid Blocker session is required.');
+      const localShare = local && lan ? {
+        address: state.lanWorkspaceId === workspaceId ? lanListener?.inviteAddress ?? null : null,
+      } : undefined;
       if (method === 'GET') {
         limit('read:' + userId, 120, MINUTE, now);
         const workspace = state.workspaces.find(({ id }) => id === workspaceId);
-        if (path === '/api/snapshot') return reply(res, 200, snapshot(workspace, userId, now, tailnetHost));
+        if (path === '/api/snapshot') return reply(res, 200, snapshot(workspace, userId, now, tailnetHost, localShare));
         if (path === '/api/report') return reply(res, 200, weeklyReport(workspace, userId, now));
         fail(404, 'Unknown endpoint.');
       }
 
       limit('write:' + userId, 30, MINUTE, now);
       const body = method === 'POST' ? await readBody(req) : {};
+      if (path === '/api/lan' && (method === 'POST' || method === 'DELETE')) {
+        if (!local || !lan || state.workspaces.find(({ id }) => id === workspaceId).ownerId !== userId) {
+          fail(403, 'Only the owner can share from the host Mac.');
+        }
+        if (state.lanWorkspaceId && state.lanWorkspaceId !== workspaceId) fail(409, 'This Mac is sharing another workspace.');
+        if (openingLAN) fail(409, 'Blocker is already starting local sharing. Try again in a moment.');
+        if (method === 'DELETE') {
+          mutate((draft) => { delete draft.lanWorkspaceId; });
+          lanListener?.close();
+          lanListener = undefined;
+          return reply(res, 200, { address: null });
+        }
+        if (!lanListener) {
+          try { await startSharing(); }
+          catch { fail(503, 'Couldn’t share on this network. Connect to the same Wi-Fi as your teammate and try again.'); }
+        }
+        try {
+          mutate((draft) => { draft.lanWorkspaceId = workspaceId; });
+        } catch (error) {
+          lanListener.close();
+          lanListener = undefined;
+          throw error;
+        }
+        return reply(res, 200, { address: lanListener.inviteAddress });
+      }
       const result = mutate((draft) => {
+        if (fromLAN && workspaceId !== draft.lanWorkspaceId) fail(401, 'A valid Blocker session is required.');
         const workspace = draft.workspaces.find(({ id }) => id === workspaceId);
         if (path === '/api/invite') {
           if (workspace.ownerId !== userId) fail(403, 'Only the workspace owner can manage pairing codes.');
@@ -325,13 +372,32 @@ export function createServer({ dataFile, clock = Date.now, tailnetHost } = {}) {
         }
       }
     }
+  }
+  const server = httpServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => route(req, res));
+  server.once('listening', () => {
+    if (lan && state.lanWorkspaceId) startSharing().catch(() => {
+      console.error('Blocker could not restore local sharing.');
+    });
   });
+  server.once('close', () => { lanListener?.close(); });
+  return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function invokedDirectly() {
+  try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; }
+  catch { return false; }
+}
+
+if (invokedDirectly()) {
   const port = Number(process.env.BLOCKER_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid BLOCKER_PORT.');
-  createServer({ dataFile: process.env.BLOCKER_DATA_FILE, tailnetHost: process.env.BLOCKER_TAILNET_HOST })
+  const dataFile = process.env.BLOCKER_DATA_FILE;
+  const directory = process.env.BLOCKER_MANAGED_DIRECTORY;
+  const parent = Number(process.env.BLOCKER_PARENT_PID);
+  if (Number.isSafeInteger(parent) && parent > 1) {
+    setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 2000).unref();
+  }
+  createServer({ dataFile, tailnetHost: process.env.BLOCKER_TAILNET_HOST, lan: directory && macLAN(directory) })
     .listen(port, '127.0.0.1', () => {
       console.log('Blocker is listening at http://localhost:' + port);
     });

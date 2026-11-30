@@ -7,8 +7,9 @@ struct Credentials: Codable, Equatable {
     let token: String
     let workspaceId: UUID
     let userId: UUID
+    var fingerprint: String?
 
-    var api: API { get throws { try API(base: server, token: token) } }
+    var api: API { get throws { try API(base: server, token: token, fingerprint: fingerprint) } }
 
     private static var query: [String: Any] {
         [

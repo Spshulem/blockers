@@ -1,12 +1,31 @@
 # Blocker
 
-Blocker is a standalone macOS menu-bar app for tracking what teammates are waiting on. It pairs a native SwiftUI/AppKit client with a dependency-free, loopback-only Node server. There are no accounts with outside services.
+Blocker is a native macOS menu bar app for tracking what teammates are waiting on. One Mac hosts a workspace; teammates join with their name and an invite code. You don’t need a Blocker account or a cloud backend.
 
-One teammate’s Mac can host the workspace on Tailscale. Everyone else can join from the app with one code and their name; only the host runs a backend. GitHub can serve app downloads and updates separately. See [distribution and app updates](docs/distribution.md) and [connection options](docs/architecture.md#who-needs-to-be-online).
+[**Get Blocker from GitHub Releases →**](https://github.com/Spshulem/blockers/releases) · macOS 13 or later · [About automatic updates](docs/distribution.md)
 
-## Share a workspace on Tailscale
+No signed installer is available yet. To try a build from source, follow the steps below.
 
-On **one Mac** running the installed Blocker backend, connect Tailscale. The tailnet needs MagicDNS and HTTPS certificates enabled, and its access rules need to let the teammates reach this Mac on TCP 8443. Then run:
+## Start or join on the same network
+
+1. Open Blocker. On the first Mac, select **Host a team**, enter your name and a workspace name, then choose **Create workspace**.
+2. In **Team**, select **Share and copy invite**. Share the entire code directly with your teammate. Leave Blocker running and the host Mac awake.
+3. On the guest Mac, connect to the same Wi-Fi or Ethernet network. Open Blocker, paste the code, enter your name, and choose **Join workspace**. Allow Local Network access if macOS asks.
+
+The app includes the host runtime in release builds. Neither person installs Node or Tailscale for this flow. Use Tailscale if the Macs are on different networks, or if a Wi-Fi network prevents devices on it from reaching one another. Read [what happens when a Mac is offline](docs/architecture.md#who-needs-to-be-online).
+
+To build that same standalone app locally on a Mac with Xcode, run:
+
+```sh
+BLOCKER_BUNDLE_HOST=1 ./scripts/build-macos-app.sh
+open "$PWD/dist/Blocker-Blocker.app"
+```
+
+The first build downloads the pinned Node runtime. Teammates need only the finished app. A build from source has no automatic update feed.
+
+## Share a workspace over Tailscale from another network
+
+On **one Mac**, set up the host with the source installer below, then connect Tailscale. The tailnet needs MagicDNS and HTTPS certificates enabled, and its access rules need to let the teammates reach this Mac on TCP 8443. Then run:
 
 ```sh
 ./scripts/share-over-tailscale.sh enable
@@ -14,9 +33,9 @@ On **one Mac** running the installed Blocker backend, connect Tailscale. The tai
 
 Keep that Mac awake, connected, and signed in. In Blocker, open **Team → Copy code**. The copied code now includes the host; send the entire string. If the app only shows **Rotate and copy**, that creates a fresh code and revokes the old one. Existing sessions stay intact.
 
-On a **teammate’s Mac**, install/open Blocker and connect to the same tailnet. In Blocker, choose **Join**, enter a display name and paste the full code. No Node, backend, SSH account, or manual URL is needed on the guest. Being on Tailscale gives network reachability; Blocker only adds someone to the workspace after they present an active code. On the host, `./scripts/share-over-tailscale.sh disable` removes Blocker’s Serve route and restores local-only access. Tailscale never uses public Funnel for this setup.
+On a **teammate’s Mac**, install/open Blocker and connect to the same tailnet. In Blocker, paste the full code, enter a display name, and choose **Join workspace**. No Node, backend, SSH account, or manual URL is needed on the guest. Being on Tailscale gives network reachability; Blocker only adds someone to the workspace after they present an active code. On the host, `./scripts/share-over-tailscale.sh disable` removes Blocker’s Serve route and restores local-only access. Tailscale never uses public Funnel for this setup. To share a same-network code from a host with Tailscale enabled, use **Team → … → Share and copy local invite**.
 
-## Install and launch on your Mac
+## Install the host LaunchAgent from source
 
 From the repo root on a Mac with Xcode 15 or later and Node.js 22 or later:
 
@@ -30,7 +49,7 @@ The backend uses only `127.0.0.1:4317`. It runs while you’re signed in to macO
 
 ## Run the two-user demo
 
-You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Use Xcode 26 and macOS 26 or later for Liquid Glass; on older macOS versions the menu uses standard SwiftUI controls and materials. Run these commands at the repo root on the Mac. If you’ve installed Blocker and want to demo with its data, skip Terminal 1 and use the existing backend. To keep demo data separate on that Mac, set `BLOCKER_PORT=4318` in Terminal 1 and set each test profile’s **Server connection** to `http://localhost:4318` during onboarding.
+You need macOS 13 or later, Xcode 15 or later (with its command-line tools selected), and Node.js 22 or later. Use Xcode 26 and macOS 26 or later for Liquid Glass; on older macOS versions the menu uses standard SwiftUI controls and materials. Run these commands at the repo root on the Mac. If you’ve installed Blocker and want to demo with its data, skip Terminal 1 and use the existing backend. To keep demo data separate on that Mac, set `BLOCKER_PORT=4320` in Terminal 1 and set each test profile’s **Advanced connection** to `http://localhost:4320` during onboarding.
 
 **Terminal 1 — shared backend:**
 
@@ -51,7 +70,7 @@ open -n "$PWD/dist/Blocker-Bob.app"
 
 The build script makes locally signed app bundles. Use the bundles for notification testing. Each has its own bundle ID, Keychain entry, settings, and menu-bar icon. To tell them apart during setup, launch only Alice first, then launch Bob after creating the workspace. Both use `http://localhost:4317`.
 
-1. In Alice, choose **Create workspace**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. **Team** opens with the invite code. Click **Copy code**.
+1. In Alice, select **Host a team**, use display name **Alice** and workspace name **Demo team**, then accept the notification prompt. **Team** opens with the invite code. Click **Copy code**.
 2. In Bob, choose **Join workspace**, use display name **Bob**, paste the code, and allow notifications. Bob appears in Alice’s **Team** tab.
 3. In Alice’s **Inbox**, type `Need sign-off on the release notes` in the field labeled **To Bob** and press **Return**. For a linked request, use the link button beside **To Bob** to carry the draft into the composer and add `https://example.com/tickets/42`. You can also open the full composer with **⌘N** and send with **⌘Return**. In a workspace with several teammates, the full composer opens with name search focused. Both instances update within about two seconds while connected. Open **Team** to see Alice → Bob and the reason.
 4. In Bob’s gear menu (**Settings**), turn on **Desktop reminder**. Check that it stays visible while you type in another app. Tap it to open the request. Under **Mac notifications**, open System Settings and pick the persistent alert style for Blocker if it isn’t already selected. In Alice, click **Poke** to send Bob another alert for the same request. Alice can poke again after 15 minutes.
@@ -59,7 +78,7 @@ The build script makes locally signed app bundles. Use the bundles for notificat
 6. Click **Resolve** in Alice. Both counts fall and the team row disappears. **Recently resolved** shows the closed request. In either instance open **Week** and refresh to see acknowledgement time, working time, and the source request. Outside workspace work hours, the waiting contribution can be zero.
 7. In Alice’s **Team** tab, open the **…** menu under **Invite teammates** and revoke the invite code. The old code should fail in a fresh local profile, but Bob stays signed in. To check with a third profile, run `./scripts/build-macos-app.sh Charlie` and `open -n "$PWD/dist/Blocker-Charlie.app"`.
 
-Use the Tailscale instructions above for two Macs. An SSH tunnel is also available if Tailscale isn’t set up. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
+Use the local sharing or Tailscale instructions above for two Macs. An SSH tunnel is also available if Tailscale isn’t set up. With SSH access already available to the host Mac, run the following on Bob’s Mac and keep the tunnel open:
 
 ```sh
 ssh -N -L 4317:127.0.0.1:4317 USER@HOST
@@ -80,10 +99,13 @@ With no `BLOCKER_DATA_FILE` the server keeps everything in memory; restarting cl
 ```sh
 npm test
 npm run verify:swift
+# On a Mac connected to a private network:
+npm run verify:swift -- --lan
+./scripts/verify-macos-standalone.sh
 ```
 
-The Node tests open a real local server and drive multiple independent identities. The Swift check starts a disposable server, runs the same API client code used by the macOS app under two identities, and checks reminder batching and quiet hours with a fixed clock. On macOS it also runs two native app models against that server to verify live synchronization and that idle polls don’t republish unchanged data. Swift is required for the second command; the core checks run on Linux or macOS.
+The Node tests open a real server and verify the local TLS listener, workspace isolation, and multiple independent identities. The Swift check starts a disposable server, runs the same API client code used by the macOS app under two identities, and checks reminder batching and quiet hours with a fixed clock. On macOS it also runs two native app models against that server to verify live synchronization and that idle polls don’t republish unchanged data. The LAN variant adds a Swift two-identity workflow over certificate-pinned HTTPS and checks that a wrong pin is rejected. Swift is required for the Swift checks.
 
 On macOS 27.3 with Xcode 27.2, the signed install passed, the backend responded on loopback, and reopening Blocker made its live popover appear. The SwiftUI views were also rendered and inspected with sample requests. Real Notification Center clicks, live desktop transparency, keyboard and VoiceOver behavior, and a two-Mac run remain manual checks. Notifications and reminders require the app to be running; reconnecting catches up to current open requests, rather than replaying every event missed while offline. The optional source accepts HTTP(S) links, including Slack, webmail, and tickets. Sending messages through Slack or email is deferred.
 
-See the [native redesign](docs/native-redesign.md), the [Mac QA checklist](docs/ux-review.md), and the [architecture](docs/architecture.md).
+See the [first-run review](docs/onboarding-review.md), the [native redesign](docs/native-redesign.md), the [Mac QA checklist](docs/ux-review.md), and the [architecture](docs/architecture.md).

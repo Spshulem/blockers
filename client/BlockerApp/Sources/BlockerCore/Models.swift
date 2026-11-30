@@ -38,6 +38,10 @@ public struct Blocker: Decodable, Equatable, Identifiable {
     }
 }
 
+public struct LocalShare: Decodable, Equatable {
+    public let address: String?
+}
+
 public struct Snapshot: Decodable, Equatable {
     public let viewerId: UUID
     public let workspaceId: UUID
@@ -46,6 +50,7 @@ public struct Snapshot: Decodable, Equatable {
     public let isOwner: Bool
     public private(set) var inviteExpiresAt: Date?
     public let tailnetHost: String?
+    public var localShare: LocalShare?
     public let members: [Member]
     public private(set) var open: [Blocker]
     public private(set) var recentResolved: [Blocker]

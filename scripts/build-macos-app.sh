@@ -76,6 +76,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>Blocker connects to the Mac hosting your workspace when you join on the same network.</string>
     <key>NSUserNotificationAlertStyle</key><string>alert</string>
     <key>NSAppTransportSecurity</key>
     <dict>
@@ -111,6 +112,15 @@ if [[ -n "$sparkle" ]]; then
         fi
     done
     codesign --force --sign "${sign[@]}" "$framework"
+fi
+if [[ "${BLOCKER_BUNDLE_HOST:-0}" == 1 ]]; then
+    host_runtime=$("$root/scripts/fetch-node.sh")
+    mkdir -p "$app/Contents/Helpers" "$app/Contents/Resources/BlockerHost"
+    install -m 755 "$host_runtime/blocker-node" "$app/Contents/Helpers/blocker-node"
+    install -m 644 "$root/backend/"{server,report,lan}.mjs "$app/Contents/Resources/BlockerHost/"
+    install -m 644 "$host_runtime/Node-LICENSE.txt" "$app/Contents/Resources/"
+    codesign --force --sign "${sign[@]}" "$app/Contents/Helpers/blocker-node"
+    "$app/Contents/Helpers/blocker-node" --jitless --version
 fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign "${sign[@]}" "$app"

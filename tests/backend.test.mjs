@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { request } from 'node:http';
+import { request as secureRequest } from 'node:https';
+import { createServer as reservePort } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -49,6 +52,74 @@ async function start(t, options = {}) {
     call(method, path, { ...options, token });
   return { close, call, create, joinTeam, as };
 }
+
+test('local sharing is opt-in, pinned TLS, and limited to one workspace', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'blocker-lan-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const reservation = reservePort();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const host = 'blocker-test.local';
+  const { create, as, joinTeam } = await start(t, {
+    dataFile: join(directory, 'data.json'),
+    lan: { host, directory, port, address: () => '127.0.0.1' },
+  });
+  const owner = await create('Owner');
+  const stranger = await create('Different workspace');
+  const member = await joinTeam('Existing member', owner.inviteCode);
+  assert.deepEqual((await as(owner)('GET', '/snapshot')).localShare, { address: null });
+  await as(member)('POST', '/lan', { body: {}, status: 403 });
+  const { address } = await as(owner)('POST', '/lan', { body: {} });
+  const [dns, fingerprint] = address.split(':');
+  assert.equal(dns, host);
+  const { cert } = JSON.parse(await readFile(join(directory, 'lan-identity.json'), 'utf8'));
+  const send = (path, { body, token, status = 200, headers, pin = fingerprint } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = secureRequest({
+        hostname: '127.0.0.1', port, servername: host, ca: cert, path: '/api/' + path,
+        checkServerIdentity(_, peer) {
+          if (createHash('sha256').update(peer.raw).digest('base64url') !== pin) return new Error('Wrong pin');
+        },
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Host: host + ':' + port, 'Content-Type': 'application/json',
+          ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers,
+        },
+      }, async (res) => {
+        try {
+          const chunks = [];
+          for await (const value of res) chunks.push(value);
+          assert.equal(res.statusCode, status);
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch (error) { reject(error); }
+      });
+      req.on('error', reject);
+      req.end(body ? JSON.stringify(body) : undefined);
+    });
+  await assert.rejects(send('health', { pin: 'wrong' }), /Wrong pin/);
+  await send('workspaces', { body: {}, status: 403 });
+  await send('health', { headers: { Origin: 'https://example.test' }, status: 403 });
+  await send('snapshot', { token: stranger.token, status: 401 });
+  await send('join', { body: { displayName: 'Other', code: stranger.inviteCode }, status: 404 });
+  const guest = await send('join', {
+    body: { displayName: 'Guest', code: owner.inviteCode }, status: 201,
+  });
+  assert.equal(guest.workspaceId, owner.workspaceId);
+  assert.equal((await send('snapshot', { token: guest.token })).localShare, undefined);
+  await send('lan', { token: owner.token, body: {}, status: 403 });
+  const item = await as(owner)('POST', '/blockers', {
+    body: { recipientId: guest.userId, description: 'Review the LAN test' }, status: 201,
+  });
+  assert.equal((await send('snapshot', { token: guest.token })).open[0].id, item.id);
+  const ack = await send('blockers/' + item.id + '/acknowledge', { token: guest.token, body: {} });
+  assert.ok(ack.acknowledgedAt);
+  await as(owner)('POST', '/blockers/' + item.id + '/resolve', { body: {} });
+  assert.equal((await send('snapshot', { token: guest.token })).open.length, 0);
+  await as(owner)('DELETE', '/lan');
+  await assert.rejects(send('health'), /ECONNREFUSED|socket hang up/);
+});
 
 test('Tailscale guests must use the configured HTTPS proxy and a workspace invite', async (t) => {
   const host = 'desk.tail-example.ts.net';

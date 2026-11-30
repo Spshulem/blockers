@@ -202,16 +202,29 @@ struct TeamView: View {
         let expiry = state.inviteExpiresAt.flatMap { $0 > Date() ? $0 : nil }
         let active = expiry != nil
         let code = active ? model.inviteCode : nil
-        let shared = state.tailnetHost != nil
+        let tailnet = state.tailnetHost != nil
+        let local = state.localShare
+        let shared = tailnet || local?.address != nil
+        let mustShare = !tailnet && local != nil && !shared
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label("Invite teammates", systemImage: "person.badge.plus")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if active {
+                if (active && !mustShare) || (tailnet && local != nil) || local?.address != nil {
                     Menu {
-                        Button("Rotate and copy code") { Task { await model.rotateAndCopyInvite() } }
-                        Button("Revoke code", role: .destructive) { Task { await model.revokeInvite() } }
+                        if active {
+                            Button("Rotate and copy code") { Task { await model.rotateAndCopyInvite() } }
+                            Button("Revoke code", role: .destructive) { Task { await model.revokeInvite() } }
+                        }
+                        if tailnet && local != nil {
+                            Button(local?.address == nil ? "Share and copy local invite" : "Copy local invite") {
+                                Task { await model.shareAndCopyInvite() }
+                            }
+                        }
+                        if local?.address != nil {
+                            Button("Stop local sharing") { Task { await model.setLocalSharing(false) } }
+                        }
                     } label: {
                         Image(systemName: "ellipsis").accessibilityLabel("Manage invite code")
                     }
@@ -220,10 +233,23 @@ struct TeamView: View {
                     .disabled(model.busy || model.connectionError != nil)
                 }
             }
-            if let code {
+            if mustShare {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Invite someone on the same Wi-Fi or Ethernet network. Keep Blocker open on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        Task { await model.shareAndCopyInvite() }
+                    } label: {
+                        Label("Share and copy invite", systemImage: "doc.on.doc")
+                    }
+                    .blockerPrimaryAction()
+                    .disabled(model.busy || model.connectionError != nil)
+                }
+            } else if let code {
                 HStack {
                     if shared {
-                        Text("Tailscale invite ready").font(.caption).foregroundStyle(.secondary)
+                        Text(tailnet ? "Tailscale invite ready" : "Local invite ready").font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text(code).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     }
@@ -253,8 +279,10 @@ struct TeamView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if shared {
-                Text("Anyone with this code who can reach your Mac on Tailscale can join.")
+                Text(tailnet ? "Teammates can join from your Tailscale network."
+                             : "Teammates can join on the same Wi-Fi or Ethernet. Keep Blocker open on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(11)

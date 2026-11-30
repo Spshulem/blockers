@@ -6,3 +6,9 @@ artifacts/
 backend/data.json
 backend/data.json.*.tmp
 node_modules/
+.env
+.env.*
+*.p8
+*.p12
+*.pem
+BlockerNotary*

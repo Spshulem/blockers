@@ -34,6 +34,9 @@ final class AppModel: ObservableObject {
     @Published var quietStart: Int { didSet { defaults.set(quietStart, forKey: "quietStart") } }
     @Published var quietEnd: Int { didSet { defaults.set(quietEnd, forKey: "quietEnd") } }
 
+    private let localHost = LocalHost()
+    var includesHost: Bool { localHost.included }
+
     private let defaults: UserDefaults
     private let pill = AttentionPill()
     private var restorationTask: Task<Void, Never>?
@@ -61,6 +64,8 @@ final class AppModel: ObservableObject {
             keychainMessage = "Blocker could not read its session from Keychain."
         }
     }
+
+    func stopHosting() { localHost.stop() }
 
     func installNotificationActions() { notifications.install() }
 
@@ -113,14 +118,21 @@ final class AppModel: ObservableObject {
                 return
             }
             let endpoint = invite?.serverURL ?? server
-            let api = try API(base: endpoint)
+            if creating && endpoint == API.defaultBase && includesHost {
+                guard await localHost.start() else {
+                    showFeedback(.error, "Couldn’t start this Mac’s workspace. Quit and reopen Blocker, then try again.")
+                    return
+                }
+            }
+            let api = try API(base: endpoint, fingerprint: invite?.fingerprint)
             let zone = TimeZone.current.identifier
             let workspaceZone = TimeZone.knownTimeZoneIdentifiers.contains(zone) ? zone : "UTC"
             let result = creating
                 ? try await api.create(workspace: workspace, name: name, timeZone: workspaceZone)
                 : try await api.join(name: name, code: invite?.code ?? "")
             let session = Credentials(server: endpoint, token: result.token,
-                                      workspaceId: result.workspaceId, userId: result.userId)
+                                      workspaceId: result.workspaceId, userId: result.userId,
+                                      fingerprint: invite?.fingerprint)
             do {
                 try session.save()
                 keychainMessage = nil
@@ -133,8 +145,16 @@ final class AppModel: ObservableObject {
             start()
             Task { await finishNotificationPermissionRequest() }
         } catch {
-            let tailnetJoin = !creating && WorkspaceInvite(text: code)?.tailnetHost != nil
-            if tailnetJoin, error is URLError {
+            let invite = creating ? nil : WorkspaceInvite(text: code)
+            if invite?.localAddress != nil, let failure = error as? URLError {
+                switch failure.code {
+                case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
+                     .serverCertificateNotYetValid, .secureConnectionFailed, .cancelled:
+                    showFeedback(.error, "Couldn’t verify the host. Ask your teammate to copy a fresh invite.")
+                default:
+                    showFeedback(.error, "Can’t reach the host. Join the same network, allow Local Network access for Blocker, and check that the host Mac is awake.")
+                }
+            } else if invite?.tailnetHost != nil, error is URLError {
                 showFeedback(.error, "Can’t reach the host. Check that Tailscale is connected and the host Mac is awake.")
             } else {
                 showFeedback(.error, display(error))
@@ -201,20 +221,41 @@ final class AppModel: ObservableObject {
         if ok && action == .acknowledge { notifications.clear(id) }
     }
 
-    func copyInvite() {
+    func copyInvite(usingLocalNetwork: Bool = false) {
         guard let code = inviteCode, let expiry = snapshot?.inviteExpiresAt, expiry > Date() else { return }
-        guard let invite = WorkspaceInvite(code: code, tailnetHost: snapshot?.tailnetHost) else { return }
+        let tailnet = usingLocalNetwork ? nil : snapshot?.tailnetHost
+        let local = tailnet == nil ? snapshot?.localShare?.address : nil
+        guard !usingLocalNetwork || local != nil,
+              let invite = WorkspaceInvite(code: code, tailnetHost: tailnet, localAddress: local) else { return }
         if copyToPasteboard(invite.text) { showFeedback(.success, "Invite code copied.") }
     }
 
-    func rotateAndCopyInvite() async {
+    func shareAndCopyInvite() async {
+        if snapshot?.localShare?.address == nil, !(await setLocalSharing(true)) { return }
+        if inviteCode != nil, let expiry = snapshot?.inviteExpiresAt, expiry > Date() {
+            copyInvite(usingLocalNetwork: true)
+        } else {
+            await rotateAndCopyInvite(usingLocalNetwork: true)
+        }
+    }
+
+    @discardableResult
+    func setLocalSharing(_ enabled: Bool) async -> Bool {
+        await perform(success: enabled ? "Local sharing is on." : "Local sharing is off.") { api in
+            let sharing = try await api.setLocalSharing(enabled)
+            snapshotVersion += 1
+            snapshot?.localShare = sharing
+        }
+    }
+
+    func rotateAndCopyInvite(usingLocalNetwork: Bool = false) async {
         let ok = await perform(success: "New invite code created.") { api in
             let invite = try await api.rotateInvite()
             snapshotVersion += 1
             inviteCode = invite.code
             snapshot?.updateInvite(expiry: invite.expiresAt)
         }
-        if ok { copyInvite() }
+        if ok { copyInvite(usingLocalNetwork: usingLocalNetwork) }
     }
 
     private func copyToPasteboard(_ code: String) -> Bool {
@@ -316,11 +357,20 @@ final class AppModel: ObservableObject {
     }
 
     private func synchronize(_ session: Credentials, ledgerKey: String) async {
+        let bundledLocal = session.server == API.defaultBase && includesHost
+        if bundledLocal { _ = await localHost.start() }
+        let api: API
+        do {
+            api = try session.api
+        } catch {
+            connectionError = display(error)
+            return
+        }
         var delay = 2
         while !Task.isCancelled && credentials == session {
             let version = snapshotVersion
             do {
-                let result = try await session.api.snapshot()
+                let result = try await api.snapshot()
                 guard !Task.isCancelled, credentials == session else { return }
                 guard version == snapshotVersion else { continue }
                 guard result.viewerId == session.userId, result.workspaceId == session.workspaceId else {
@@ -361,6 +411,7 @@ final class AppModel: ObservableObject {
                     connectionError = message
                     updatePill()
                 }
+                if bundledLocal && error is URLError { _ = await localHost.start() }
                 delay = min(60, max(delay * 2, (error as? APIError)?.retryAfter ?? 0))
             }
             do {

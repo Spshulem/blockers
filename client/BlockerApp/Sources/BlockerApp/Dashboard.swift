@@ -90,7 +90,7 @@ struct Dashboard: View {
         if !hasSession && (model.restoringSession || model.keychainMessage != nil) {
             height = 220
         } else if !hasSession {
-            height = 326
+            height = model.feedback == nil ? 332 : 385
         } else if presentation.notification != nil {
             height = 332
         } else if presentation.showsSettings {
@@ -339,15 +339,16 @@ struct Dashboard: View {
 @MainActor
 private struct WelcomeView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case create = "Create", join = "Join"
+        case join = "Join a team", create = "Host a team"
         var id: Self { self }
     }
+
     enum Field: Hashable { case name, workspace, code }
 
     @ObservedObject var model: AppModel
     let connected: (Bool) -> Void
 
-    @State private var mode = Mode.create
+    @State private var mode = Mode.join
     @State private var name = ""
     @State private var workspace = ""
     @State private var code = ""
@@ -356,55 +357,56 @@ private struct WelcomeView: View {
     @FocusState private var focused: Field?
 
     private var creating: Bool { mode == .create }
+    private var invite: WorkspaceInvite? { WorkspaceInvite(text: code) }
     private var canSubmit: Bool {
         !model.busy && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !(creating ? workspace : code).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (creating ? !workspace.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : invite != nil)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageTitle(title: creating ? "Create a workspace" : "Join your team",
-                      subtitle: creating ? "See what your team is waiting on." : "Paste the full invite code from your teammate.")
+            PageTitle(title: "Welcome to Blocker", subtitle: "Send a request. Know when your teammate sees it.")
             Picker("Workspace setup", selection: $mode) {
                 ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .fixedSize()
+            .disabled(model.busy)
             .onChange(of: mode) { _ in
-                focused = .name
+                focused = creating ? .name : .code
                 model.clearFeedback()
             }
+
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Display name", text: $name).focused($focused, equals: .name)
+                if !creating {
+                    field("Invite code", hint: "Paste the full code", value: $code, field: .code)
+                }
+                field("Your name", hint: "e.g. Alex Chen", value: $name, field: .name)
                 if creating {
-                    TextField("Workspace name", text: $workspace).focused($focused, equals: .workspace)
-                } else {
-                    TextField("Invite code", text: $code).focused($focused, equals: .code)
+                    field("Workspace name", hint: "e.g. Design team", value: $workspace, field: .workspace)
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .disabled(model.busy)
             .onSubmit {
-                if focused == .name { focused = creating ? .workspace : .code }
-                else { submit() }
+                switch focused {
+                case .code: if invite != nil { focused = .name }
+                case .name where creating: focused = .workspace
+                default: submit()
+                }
             }
             .task {
                 await Task.yield()
-                focused = .name
+                focused = creating ? .name : .code
             }
 
-            HStack {
-                if creating || WorkspaceInvite(text: code)?.tailnetHost == nil {
-                    DisclosureGroup("Server connection", isExpanded: $showsConnection) {
-                        TextField("Server URL", text: $server)
-                            .textFieldStyle(.roundedBorder)
-                            .padding(.top, 4)
-                    }
+            HStack(alignment: .center, spacing: 10) {
+                Label(connectionHint, systemImage: creating ? "macwindow" : "network")
                     .font(.caption)
-                } else {
-                    Label("Connects over Tailscale", systemImage: "network")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if model.busy {
+                    ProgressView().controlSize(.small).accessibilityLabel("Connecting to workspace")
                 }
                 Button(action: submit) {
                     Label(creating ? "Create workspace" : "Join workspace", systemImage: "arrow.right")
@@ -412,10 +414,33 @@ private struct WelcomeView: View {
                 .blockerPrimaryAction()
                 .disabled(!canSubmit)
             }
-            if let message = model.keychainMessage {
-                PanelNotice(text: message, icon: "key")
+            if !model.includesHost && invite?.serverURL == nil {
+                DisclosureGroup("Advanced connection", isExpanded: $showsConnection) {
+                    TextField("Server URL", text: $server)
+                        .textFieldStyle(.roundedBorder)
+                        .padding(.top, 4)
+                }
+                .font(.caption)
+                .disabled(model.busy)
             }
         }
+    }
+
+    private func field(_ title: String, hint: String, value: Binding<String>, field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).accessibilityHidden(true)
+            TextField(title, text: value, prompt: Text(hint))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused, equals: field)
+        }
+    }
+
+    private var connectionHint: String {
+        if creating { return "This Mac hosts the workspace." }
+        if invite?.localAddress != nil { return "Connect to the same Wi-Fi or Ethernet network." }
+        if invite?.tailnetHost != nil { return "Connect to your teammate’s Tailscale network." }
+        if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Paste the full invite code." }
+        return "Get an invite from your teammate."
     }
 
     private func submit() {

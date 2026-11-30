@@ -21,6 +21,45 @@ final class BlockerCoreTests: XCTestCase {
         }
     }
 
+    func testLocalNetworkRejectsTheWrongCertificateAndSyncsWithTheInvite() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["BLOCKER_TEST_LAN"] == "1", let base = environment["BLOCKER_TEST_URL"] else {
+            throw XCTSkip("Run npm run verify:swift -- --lan on a Mac connected to a private network.")
+        }
+        let loopback = try API(base: base)
+        let owner = try await loopback.create(workspace: "Local network QA", name: "Owner", timeZone: "UTC")
+        let host = try API(base: base, token: owner.token)
+        let sharing = try await host.setLocalSharing(true)
+        let code = try XCTUnwrap(owner.inviteCode)
+        let address = try XCTUnwrap(sharing.address)
+        let invite = try XCTUnwrap(WorkspaceInvite(code: code, localAddress: address))
+        let parsed = try XCTUnwrap(WorkspaceInvite(text: invite.text))
+        let endpoint = try XCTUnwrap(parsed.serverURL)
+        let fingerprint = try XCTUnwrap(parsed.fingerprint)
+        let wrong = (fingerprint.hasPrefix("A") ? "B" : "A") + fingerprint.dropFirst()
+        let untrusted = try API(base: endpoint, fingerprint: wrong)
+        do {
+            _ = try await untrusted.join(name: "Incorrect pin", code: code)
+            XCTFail("The wrong pin must be rejected before the join is sent.")
+        } catch is URLError {}
+        let guestAPI = try API(base: endpoint, fingerprint: fingerprint)
+        let guest = try await guestAPI.join(name: "Guest", code: parsed.code)
+        XCTAssertNotEqual(guest.userId, owner.userId)
+        XCTAssertEqual(guest.workspaceId, owner.workspaceId)
+        let client = try API(base: endpoint, token: guest.token, fingerprint: fingerprint)
+        let sent = try await host.send(to: guest.userId, description: "Review local-network setup", url: "")
+        let arrival = try await client.snapshot()
+        XCTAssertEqual(arrival.incoming.first?.id, sent.id)
+        let reply = try await client.act(.acknowledge, on: sent.id)
+        XCTAssertNotNil(reply.acknowledgedAt)
+        let acknowledged = try await host.snapshot()
+        XCTAssertEqual(acknowledged.outgoing.first?.acknowledgedAt, reply.acknowledgedAt)
+        _ = try await host.act(.resolve, on: sent.id)
+        let closed = try await client.snapshot()
+        XCTAssertTrue(closed.incoming.isEmpty)
+        _ = try await host.setLocalSharing(false)
+    }
+
     func testHourlyReminderRespectsWorkspaceHoursAndQuietHoursAcrossMidnight() throws {
         func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
         let zone = TimeZone(identifier: "America/Los_Angeles")!

@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 sparkle=$("$root/scripts/fetch-sparkle.sh")
 stage=$(mktemp -d "$root/dist/update-smoke.XXXXXX")
-export BLOCKER_SPARKLE_DIR="$sparkle" BLOCKER_UPDATE_TEST=1
+export BLOCKER_SPARKLE_DIR="$sparkle" BLOCKER_UPDATE_TEST=1 BLOCKER_BUNDLE_HOST=1
 umask 077
 mkdir -p "$stage"/{feed,probe/client/BlockerApp,probe/scripts,current,next}
 server=''
@@ -53,7 +53,9 @@ port=$(cat "$stage/port")
 export BLOCKER_UPDATE_FEED="http://127.0.0.1:$port/appcast.xml"
 
 rsync -a --exclude .build --exclude .swiftpm "$root/client/BlockerApp/" "$stage/probe/client/BlockerApp/"
-cp "$root/scripts/"{build-macos-app.sh,render-macos-icon.swift} "$stage/probe/scripts/"
+cp "$root/scripts/"{build-macos-app.sh,fetch-node.sh,render-macos-icon.swift} "$stage/probe/scripts/"
+mkdir "$stage/probe/backend"
+cp "$root/backend/"{server,report,lan}.mjs "$stage/probe/backend/"
 cp "$root/tests/updater-probe.swift" "$stage/probe/client/BlockerApp/Sources/BlockerApp/BlockerApp.swift"
 profile="UpdateQA$(uuidgen | cut -d- -f1)"
 old="$stage/current/BlockerQA.app"
